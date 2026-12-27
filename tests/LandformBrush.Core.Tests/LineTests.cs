@@ -1,0 +1,311 @@
+using LandformBrush.Core;
+
+/// <summary>Platforms and shaped walls, set into the ground without changing the soft ground underneath.</summary>
+public class LineTests
+{
+    static Plan Square(double x = 130, double y = 100, double w = 40, double h = 30) => new(new[] { (x, y), (x + w, y), (x + w, y + h), (x, y + h), (x, y) });
+    static Plan Wave() => new(EdgeSample.Wall());
+
+    static (Ground G, Lines L) Site(double cell = 0.5) { var g = Ground.Slope(cell: cell); return (g, new Lines(g)); }
+
+    static LandLine Fix(Lines l, Plan plan)
+    {
+        var line = l.Make($"{l.All.Count}", plan);
+        l.Set(l.All.Append(line).ToList());
+        return line;
+    }
+    static LandLine Put(Lines l, LandLine line) { l.Set(l.All.Select(o => o.Id == line.Id ? line : o).ToList()); return line; }
+
+    static LandLine Shaped(Lines l, double lean = 0)
+    {
+        var line = Fix(l, Wave());
+        double[] up = { 3, 7, 4, 9, 3 }, back = { 0, 1, -0.5, 1, 0 };
+        for (int k = 0; k < 5; k++)
+        {
+            double earth = l.Top(line, line.Points[k].S).Z;
+            line = Put(l, l.Move(line, k, earth + up[k], lean * (k == 2 ? 0.3 : back[k] + 0.2)));
+        }
+        return line;
+    }
+
+    [Fact]
+    public void A_closed_line_becomes_a_level_platform_at_the_average_height()
+    {
+        var (g, l) = Site();
+        var line = Fix(l, Square());
+        Assert.Equal(150 / 3.0, line.Level, 0.1);
+        foreach (var (x, y) in new[] { (131.0, 101.0), (150, 115), (169.9, 129.9), (130.1, 100.1) }) Assert.Equal(line.Level, g.HeightAt(x, y), 4);
+        Assert.Equal(120 / 3.0, g.HeightAt(120, 110), 4);
+        Assert.Equal(129.4 / 3.0, g.HeightAt(129.4, 110), 3);
+        Assert.Equal(175 / 3.0, g.HeightAt(175, 110), 4);
+        var walls = l.FacesOf(line).Select(f => Math.Abs(g.Breaks!.Height(f.Left0) - g.Breaks.Height(f.Right0))).ToList();
+        Assert.Equal(20 / 3.0, walls.Max(), 0.1);
+    }
+
+    [Fact]
+    public void A_platform_tilts_about_its_far_end()
+    {
+        var (g, l) = Site();
+        var line = Fix(l, Square(w: 60));
+        var ends = line.Plan.Ends();
+        Assert.Equal(60, Math.Abs(ends[0].X - ends[1].X), 3);
+        double low = line.PlaneAt(ends[1].X, ends[1].Y);
+        line = Put(l, line.Tilt(ends[0], ends[1], 5));
+        Assert.Equal(low, line.PlaneAt(ends[1].X, ends[1].Y), 6);
+        Assert.Equal(low + 5, line.PlaneAt(ends[0].X, ends[0].Y), 6);
+        Assert.Equal(line.PlaneAt(160, 110), g.HeightAt(160, 110), 3);
+    }
+
+    [Fact]
+    public void Brushes_leave_a_platform_alone_and_Level_carries_its_elevation_out()
+    {
+        var (g, l) = Site();
+        var line = Fix(l, Square());
+        var soft = (float[])g.H.Clone();
+        foreach (var tool in Enum.GetValues<BrushTool>()) l.Settle(new Stroke(g, tool, 10, 150, 115).MoveTo(152, 115, 1));
+        Assert.Equal(soft, g.H);
+        var s = new Stroke(g, BrushTool.Level, 10, 150, 115);
+        for (int k = 1; k <= 60; k++) l.Settle(s.MoveTo(150 - k, 115, 0.02));
+        Assert.Equal(line.Level, g.HeightAt(110, 115), 3);
+        Assert.Equal(line.Level, g.HeightAt(150, 115), 4);
+    }
+
+    [Fact]
+    public void Taking_the_lines_away_gives_the_soft_ground_back()
+    {
+        var (g, l) = Site();
+        var soft = (float[])g.H.Clone();
+        Shaped(l, 3);
+        Fix(l, Square(200, 100));
+        Assert.Equal(soft, g.H);
+        Assert.NotEqual(soft, g.Z);
+        l.Set(Array.Empty<LandLine>());
+        Assert.Same(g.H, g.Z);
+        Assert.Null(g.Breaks); Assert.Null(g.Dx); Assert.Null(g.Hard);
+    }
+
+    [Theory, InlineData(0.0), InlineData(3.0)]
+    public void The_top_of_a_wall_passes_through_its_points_and_ends_in_the_ground(double lean)
+    {
+        var (g, l) = Site(0.25);
+        var line = Shaped(l, lean);
+        foreach (var p in line.Points) Assert.Equal(p.Height!.Value, l.Top(line, p.S).Z, 0.02);
+        foreach (double s in new[] { 0, line.Plan.Length }) Assert.Equal(l.Top(line, s).Z, l.Foot(line, s).Z, 0.05);
+        // The ground on the other side stays, and earth joins the top without a step or a tear.
+        var br = g.Breaks!;
+        foreach (var f in l.FacesOf(line))
+        {
+            int foot = line.Side > 0 ? f.Right0 : f.Left0, top = line.Side > 0 ? f.Left0 : f.Right0;
+            Assert.Equal(br.Position(foot).X / 3, br.Height(foot), 0.01);
+            if (br.Where(top).Side == 0) continue;
+            Assert.True(Math.Abs(br.Height(top) - br.Height(top, g.Z)) < 0.15, $"{br.Where(top).S}: {br.Height(top)} {br.Height(top, g.Z)}");
+        }
+    }
+
+    [Fact]
+    public void Ground_behind_a_leaning_wall_never_folds()
+    {
+        var (g, l) = Site();
+        var line = Shaped(l, 4);
+        Assert.True(line.Leans);
+        var br = g.Breaks!;
+        double Turn(int a, int b, int c) { var (p, q, r) = (br.Place(a), br.Place(b), br.Place(c)); return (q.X - p.X) * (r.Y - p.Y) - (q.Y - p.Y) * (r.X - p.X); }
+        int bad = 0;
+        for (int j = 0; j < g.Ny - 1; j++)
+            for (int i = 0; i < g.Nx - 1; i++)
+            {
+                int k = j * g.Nx + i;
+                if (br.IsCut(k)) { var t = br.Triangles(k); for (int m = 0; m < t.Count; m += 3) if (Turn(t[m], t[m + 1], t[m + 2]) < -1e-3) bad++; }
+                else if (Turn(k, k + 1, k + g.Nx + 1) <= 0 || Turn(k, k + g.Nx + 1, k + g.Nx) <= 0) bad++;
+            }
+        Assert.Equal(0, bad);
+        // Nothing moves on the side of the foot.
+        foreach (var f in l.FacesOf(line)) { int foot = line.Side > 0 ? f.Right0 : f.Left0; Assert.Equal(br.Position(foot).X, br.Place(foot).X, 1e-3); }
+    }
+
+    [Fact]
+    public void A_moved_point_stays_while_a_free_one_follows_the_earth()
+    {
+        var (g, l) = Site();
+        var line = Fix(l, Wave());
+        line = Put(l, l.Move(line, 1, l.Top(line, line.Points[1].S).Z + 5, 0));
+        double held = l.Top(line, line.Points[1].S).Z, free = l.Top(line, line.Points[3].S).Z;
+        foreach (int k in new[] { 1, 3 })
+        {
+            var p = line.Plan.At(line.Points[k].S); var m = line.Plan.Normal(line.Points[k].S);
+            double x = p.X + 4 * line.Side * m.X, y = p.Y + 4 * line.Side * m.Y;
+            l.Settle(new Stroke(g, BrushTool.Raise, 15, x, y).MoveTo(x, y, 1));
+        }
+        Assert.Equal(held, l.Top(line, line.Points[1].S).Z, 0.02);
+        Assert.True(l.Top(line, line.Points[3].S).Z > free + 2);
+    }
+
+    [Fact]
+    public void Undo_and_redo_go_through_lines_and_strokes()
+    {
+        var (g, l) = Site();
+        var history = new History(g);
+        var states = new List<float[]> { (float[])g.Z.Clone() };
+        void Do(Action a) { var before = l.All; a(); history.Add(new LineStep(l, before)); states.Add((float[])g.Z.Clone()); }
+        Do(() => Fix(l, Square(200, 100)));
+        Do(() => Fix(l, Wave()));
+        Do(() => Put(l, l.Move(l.All[1], 2, l.Top(l.All[1], 70).Z + 6, 2)));
+        var s = new Stroke(g, BrushTool.Raise, 20, 110, 120);
+        l.Settle(s.MoveTo(110, 140, 1));
+        history.Add(s.Finish()); states.Add((float[])g.Z.Clone());
+        Do(() => l.Set(l.All.Skip(1).ToList()));
+        void Back(IReadOnlyList<NodeRect> r) { foreach (var q in r) l.Settle(q); }
+        for (int k = states.Count - 2; k >= 0; k--) { Back(history.Undo()); Assert.Equal(states[k], g.Z); }
+        Assert.False(history.CanUndo);
+        for (int k = 1; k < states.Count; k++) { Back(history.Redo()); Assert.Equal(states[k], g.Z); }
+    }
+
+    [Fact]
+    public void A_pulled_foot_moves_there_and_rests_at_every_other_station()
+    {
+        var plan = Wave();
+        var at = Lines.FootStations(plan);
+        for (int k = 0; k < at.Length; k++)
+        {
+            var pull = Plan.Pull(at, k);
+            for (int m = 0; m < at.Length; m++) Assert.Equal(m == k ? 1 : 0, pull(at[m]), 9);
+            var bent = plan.Bent(pull, 3, -2); var (x, y) = plan.At(at[k]);
+            Assert.True(bent.Nearest(x + 3, y - 2).Distance < 0.02);
+            for (double s = 1; s < plan.Length; s++) Assert.True(Math.Abs(pull(s) - pull(s - 1)) < 0.12);
+        }
+    }
+
+    [Fact]
+    public void A_wall_keeps_its_top_when_its_foot_is_pulled_and_its_undo_brings_both_back()
+    {
+        var (g, l) = Site();
+        var line = Shaped(l, 4);
+        var seen = (float[])g.Z.Clone(); var soft = (float[])g.H.Clone();
+        var history = new History(g); var before = l.All;
+        var plan = line.Plan.Bent(Plan.Pull(Lines.FootStations(line.Plan), 2), -6, 5);
+        Assert.Null(l.Problem(plan, line.Id));
+        Assert.NotNull(l.Problem(plan));
+        var made = Put(l, Lines.Refit(line, plan));
+        history.Add(new LineStep(l, before));
+        Assert.Equal(soft, g.H);
+        for (int k = 0; k < 5; k++)
+        {
+            Assert.Equal(line.Points[k].Height!.Value, l.Top(made, made.Points[k].S).Z, 0.02);
+            Assert.Equal(line.Points[k].S / line.Plan.Length, made.Points[k].S / plan.Length, 9);
+        }
+        foreach (var r in history.Undo()) l.Settle(r);
+        Assert.Equal(seen, g.Z);
+    }
+
+    [Fact]
+    public void Lines_that_cannot_be_cut_are_refused_with_a_reason()
+    {
+        var (_, l) = Site();
+        Fix(l, Square());
+        Assert.NotNull(l.Problem(Square(140, 110)));                        // crosses the first
+        Assert.NotNull(l.Problem(new Plan(new[] { (0.0, 0.0), (20.0, 20.0), (20.0, 0.0), (0.0, 20.0) })));
+        Assert.NotNull(l.Problem(new Plan(new[] { (500.0, 0.0), (520.0, 20.0) })));
+        Assert.Null(l.Problem(Square(30, 30)));
+        Assert.Null(l.Problem(Square(145, 110, 5, 5)));                     // a platform on a platform
+    }
+
+    [Fact]
+    public void Any_line_shows_the_same_ground_whichever_way_it_was_drawn()
+    {
+        float[] Z(IEnumerable<(double, double)> p)
+        {
+            var (g, l) = Site();
+            var line = Fix(l, new Plan(p));
+            double s = line.Plan.Length / 2;
+            var points = line.Points.ToArray(); points[2] = points[2] with { S = s };
+            line = Put(l, line with { Points = points });
+            Put(l, l.Move(line, 2, 60, 1));
+            return g.Z;
+        }
+        var p = EdgeSample.Wall();
+        var gaps = Z(p).Zip(Z(p.Reverse()), (a, b) => Math.Abs(a - b)).ToArray();
+        int worst = Array.IndexOf(gaps, gaps.Max());
+        Assert.True(gaps[worst] < 0.1, $"{gaps[worst]} at {worst % 601 / 2.0}, {worst / 601 / 2.0}; {gaps.Count(q => q > 0.05)} nodes");
+    }
+
+    [Theory]
+    [InlineData(12, 0.05)]
+    [InlineData(1.5, 0.05)]
+    public void Earth_behind_a_high_curved_wall_has_no_steps(double from, double most)
+    {
+        var g = Ground.Slope(300, 240, 0.5);
+        var lines = new Lines(g);
+        var curve = Enumerable.Range(0, 81).Select(k => { double t = k / 80.0; return (130 - 45 * Math.Sin(Math.PI * t), 20 + 200 * t); });
+        var line = lines.Make("a", new Plan(curve));
+        lines.Set(new[] { line });
+        foreach (int k in new[] { 0, 1, 2, 3, 4 }) lines.Set(new[] { line = lines.Move(line, k, lines.Top(line, line.Points[k].S).Z + (k is 0 or 4 ? 8 : 26), 0) });
+        double steepest = 0;
+        for (int j = 1; j < g.Ny - 1; j++)
+            for (int i = 1; i < g.Nx - 1; i++)
+            {
+                double x = i * g.Cell, y = j * g.Cell;
+                if (line.Plan.Nearest(x, y).Distance < from) continue;       // the wall itself
+                int n = j * g.Nx + i;
+                // The bend of the ground from node to node: a step or a crease shows as a large one.
+                steepest = Math.Max(steepest, Math.Max(Math.Abs(g.Z[n + 1] - 2 * g.Z[n] + g.Z[n - 1]), Math.Abs(g.Z[n + g.Nx] - 2 * g.Z[n] + g.Z[n - g.Nx])));
+            }
+        Assert.True(steepest < most, $"bends {steepest:0.000} ft");
+    }
+
+    [Fact]
+    public void Earth_inside_a_hooked_wall_has_no_crease_from_its_end()
+    {
+        var g = new Ground(401, 401, 0.5); var l = new Lines(g);
+        var hook = Enumerable.Range(0, 201).Select(k => k / 200.0).Select(t => t < 0.6 ? (60 + 100 * t, 60.0) : (120 + 30 * Math.Sin((t - 0.6) / 0.4 * 2.6), 90 - 30 * Math.Cos((t - 0.6) / 0.4 * 2.6)));
+        var line = Fix(l, new Plan(hook));
+        line = Put(l, line with { Side = 1 });
+        for (int k = 0; k < 5; k++) line = Put(l, l.Move(line, k, 16, 0));
+        double worst = 0; string at = "";
+        for (int j = 1; j < 400; j++)
+            for (int i = 1; i < 400; i++)
+            {
+                double x = i * 0.5, y = j * 0.5;
+                if (line.Plan.Nearest(x, y).Distance < 8) continue;       // close by, the fall towards the end is steep by design
+                foreach (int s in new[] { 1, 401 })
+                {
+                    double bend = Math.Abs(g.Z[j * 401 + i + s] + g.Z[j * 401 + i - s] - 2 * g.Z[j * 401 + i]);
+                    if (bend > worst) (worst, at) = (bend, $"{x}, {y}");
+                }
+            }
+        Assert.True(worst < 0.05, $"{worst:0.000} ft at {at}");
+    }
+
+    [Fact]
+    public void The_edge_of_a_round_site_faces_outward_and_a_square_corner_stays_sharp()
+    {
+        var g = new Ground(121, 121, 0.5);
+        var square = new Rim(g);
+        Assert.All(Enumerable.Range(0, g.TileCount).SelectMany(square.Of), s => Assert.Equal(1, Math.Abs(s.OutX) + Math.Abs(s.OutY)));
+        g.Missing = new bool[121 * 121];
+        for (int j = 0; j < 121; j++) for (int i = 0; i < 121; i++) g.Missing[j * 121 + i] = Math.Pow(i - 59.5, 2) + Math.Pow(j - 59.5, 2) > 50 * 50;
+        var round = new Rim(g);
+        Assert.All(Enumerable.Range(0, g.TileCount).SelectMany(round.Of), s =>
+        {
+            double x = s.A % 121 - 60, y = s.A / 121 - 60, far = Math.Sqrt(x * x + y * y);
+            Assert.True((x * s.OutX + y * s.OutY) / far > 0.9, $"at {x}, {y}: {s.OutX}, {s.OutY}");
+        });
+    }
+
+    [Fact]
+    public void Level_leaves_no_step_after_a_quick_move_and_a_rest()
+    {
+        double Steepest(double settle)
+        {
+            var g = Ground.Slope(300, 240, 0.5);
+            var stroke = new Stroke(g, BrushTool.Level, 20, 100, 120, settle: settle);
+            stroke.MoveTo(100, 120, 0.016);
+            stroke.MoveTo(125, 120, 0.016);
+            for (int k = 0; k < 40; k++) stroke.MoveTo(140, 120, 0.016);
+            double step = 0;
+            for (int j = 1; j < g.Ny; j++) for (int i = 1; i < g.Nx; i++) { int n = j * g.Nx + i; step = Math.Max(step, Math.Max(Math.Abs(g.H[n] - g.H[n - 1]), Math.Abs(g.H[n] - g.H[n - g.Nx]))); }
+            return step;
+        }
+        double gentle = Steepest(Stroke.Settle(5)), plain = Steepest(0);
+        Assert.True(gentle < 1.05 * plain, $"steps {gentle:0.00} ft, and {plain:0.00} at once");
+    }
+}

@@ -1,0 +1,13 @@
+name: landform-brush
+version: 0.5.1
+authors:
+  - Zihao Zhang
+description: Shape landform with a few brushes, live in the Rhino viewport, with 1 ft contours that redraw as you go.
+icon: icon.png
+keywords:
+  - landform
+  - terrain
+  - landscape-architecture
+  - grading
+  - contours
+  - guid:6b0f7c52-3c1e-4c0a-9a5e-2f6d1b7c8e41

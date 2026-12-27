@@ -1,0 +1,12 @@
+<Project>
+  <PropertyGroup>
+    <Version>0.5.1</Version>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <CheckEolTargetFramework>false</CheckEolTargetFramework>
+    <TieredPGO>true</TieredPGO>
+    <!-- Keeps the folders of the computer it was built on out of the plugin. -->
+    <PathMap>$(MSBuildThisFileDirectory)=/landform-brush/</PathMap>
+  </PropertyGroup>
+</Project>

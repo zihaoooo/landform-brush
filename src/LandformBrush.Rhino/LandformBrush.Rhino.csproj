@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net7.0</TargetFramework>
+    <AssemblyName>LandformBrush</AssemblyName>
+    <RootNamespace>LandformBrush.RhinoPlugin</RootNamespace>
+    <TargetExt>.rhp</TargetExt>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Optimize>true</Optimize>
+    <Title>Landform Brush</Title>
+    <Description>Shape landform with brushes, live in the Rhino viewport.</Description>
+    <Authors>Zihao Zhang</Authors>
+    <Copyright>Copyright (c) 2026 Zihao Zhang. MIT License with the Commons Clause.</Copyright>
+    <NoWarn>$(NoWarn);NU1701;CA1416</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\icon\icon.ico" LogicalName="LandformBrush.icon.ico" />
+    <!-- The first Rhino 8 release, so the package installs on every Rhino 8. -->
+    <PackageReference Include="RhinoCommon" Version="8.0.23304.9001" ExcludeAssets="runtime" />
+    <!-- Comes with Rhino; needed here only to compile. -->
+    <PackageReference Include="System.Drawing.Common" Version="7.0.0" ExcludeAssets="runtime" />
+    <ProjectReference Include="..\LandformBrush.Core\LandformBrush.Core.csproj" />
+  </ItemGroup>
+</Project>

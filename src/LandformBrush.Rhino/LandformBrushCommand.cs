@@ -1,0 +1,232 @@
+using LandformBrush.Core;
+using Rhino;
+using Rhino.Commands;
+using Rhino.Display;
+using Rhino.Geometry;
+using Rhino.Input;
+using Rhino.Input.Custom;
+
+namespace LandformBrush.RhinoPlugin;
+
+/// <summary>The one command: finds or makes the ground, and brushes it.</summary>
+[System.Runtime.InteropServices.Guid("3f0c2b57-9e0d-4f0e-8f43-9b1c1d6a7e02")]
+public sealed class LandformBrushCommand : Command
+{
+    public override string EnglishName => "LandformBrush";
+
+    protected override Result RunCommand(RhinoDoc doc, RunMode mode)
+    {
+        var session = LandformBrushPlugin.Instance.Open(doc);
+        if (session == null) return Result.Failure;
+        // The model stands on plain paper while it is brushed: the grids of the views go away and come back.
+        var grids = doc.Views.Select(v => (v.ActiveViewport, v.ActiveViewport.ConstructionGridVisible, v.ActiveViewport.ConstructionAxesVisible)).ToList();
+        foreach (var (v, _, _) in grids) v.ConstructionGridVisible = v.ConstructionAxesVisible = false;
+        try
+        {
+            while (true)
+            {
+                session.Display.Enabled = true;
+                if (session.Lining) session.LineTool.Refresh();
+                var ask = Brush(doc, session);
+                session.Release();
+                if (ask == Ask.Done) break;
+                session.Display.Enabled = false;
+                var next = ask switch
+                {
+                    Ask.Slope => Site.NewSlope(doc, false),
+                    Ask.Site => Site.NewSlope(doc, true),
+                    Ask.Detail => session.Fresh ? Site.NewSlope(doc, false) : Site.Refine(session),
+                    _ => PickLandform(doc),
+                };
+                if (next != null) session = LandformBrushPlugin.Instance.Use(next);
+            }
+            LandformBrushPlugin.Instance.Store(session);
+        }
+        finally
+        {
+            session.Display.Enabled = false;
+            foreach (var (v, grid, axes) in grids) (v.ConstructionGridVisible, v.ConstructionAxesVisible) = (grid, axes);
+            doc.Views.Redraw();
+        }
+        return Result.Success;
+    }
+
+    /// <summary>What ends a spell of brushing: the user is done, or wants another ground.</summary>
+    enum Ask { Done, Slope, Site, Detail, Existing }
+
+    static BrushSession? PickLandform(RhinoDoc doc)
+    {
+        var get = new GetObject { GeometryFilter = GroundStore.Landform, SubObjectSelect = false };
+        get.SetCommandPrompt("Select existing landform: a mesh, surfaces or contour curves. Press Enter when done");
+        get.SetCustomGeometryFilter((o, _, _) => GroundStore.CanBeGround(o));
+        get.EnablePreSelect(false, true);
+        doc.Views.Redraw();
+        if (get.GetMultiple(1, 0) != GetResult.Object) return null;
+        var picked = get.Objects().Select(r => r.Object()).ToList();
+        doc.Objects.UnselectAll();
+        return Site.FromObjects(doc, picked);
+    }
+
+    static Ask Brush(RhinoDoc doc, BrushSession s)
+    {
+        using var bar = new BrushBar(s) { View = doc.Views.ActiveView.ActiveViewportID };
+        void Redraw() => doc.Views.ActiveView.Redraw();
+        using var keys = new BrushKeys(by => { s.StepSize(by); Redraw(); }, by => { s.Strength += by; Redraw(); },
+            by => { s.Feather += 5 * by; Redraw(); },
+            () => { if (!s.Lining || s.LineTool.Selected == null) return false; s.LineTool.Delete(); doc.Views.Redraw(); return true; },
+            () => { if (!s.Lining || !s.LineTool.Escape()) return false; doc.Views.Redraw(); return true; },
+            k => { if (s.Stroking || s.LineTool.Dragging) return; if (k == 3) s.Lining = true; else s.Picked = new[] { BrushTool.Raise, BrushTool.Level, BrushTool.Smooth }[k]; s.Quiet(); doc.Views.Redraw(); },
+            () => { s.Undo(); doc.Views.Redraw(); }, () => { s.Redo(); doc.Views.Redraw(); });
+
+        // The clock keeps earth coming while the button is held and the hand is still.
+        var clock = new Eto.Forms.UITimer { Interval = 0.015 };
+        clock.Elapsed += (_, _) =>
+        {
+            bool dig = Eto.Forms.Keyboard.Modifiers.HasFlag(Eto.Forms.Keys.Shift);
+            if (s.Stroking) { if (s.Waited > 0.01) { s.Advance(); Redraw(); } }
+            else if (dig != s.Digging) { s.Digging = dig; Redraw(); }
+        };
+        clock.Start();
+        try
+        {
+            doc.Views.Redraw();
+            while (true)
+            {
+                var get = new BrushPoint(s, bar);
+                keys.Fresh();
+                get.SetCommandPrompt(BrushKeys.Prompt + (s.Lining ? " fix and shape lines. Press Enter when done" : " brush the ground. Press Enter when done"));
+                int raise = get.AddOption("Raise"), level = get.AddOption("Level"), smooth = get.AddOption("Smooth"), line = get.AddOption("Line");
+                int delete = -1, elevationOption = -1;
+                var elevation = new OptionDouble(s.LineTool.Elevation ?? 0);
+                if (s.Lining && s.LineTool.Selected != null)
+                {
+                    delete = get.AddOption("Delete");
+                    if (s.LineTool.Elevation != null) elevationOption = get.AddOptionDouble("Elevation", ref elevation, "Elevation in feet");
+                }
+                var size = new OptionDouble(s.Size, 1, 400);
+                int sizeOption = get.AddOptionDouble("Size", ref size, "Brush width in feet");
+                var strength = new OptionDouble(s.Strength, 1, 10);
+                int strengthOption = get.AddOptionDouble("Strength", ref strength, "Strength from 1 to 10");
+                var feather = new OptionDouble(s.Feather, 0, 100);
+                int featherOption = get.AddOptionDouble("Feather", ref feather, "Feather from 0 for a clean edge to 100 for the softest");
+                var (grade, length, width) = (new OptionDouble(Site.Grade, 0, 100), new OptionDouble(Site.Length, 20, 5000), new OptionDouble(Site.Width, 20, 5000));
+                int slopeOption = -1, lengthOption = -1, widthOption = -1, existing = -1;
+                if (s.Fresh)
+                {
+                    slopeOption = get.AddOptionDouble("SlopePercent", ref grade, "Slope in percent, 0 for flat ground");
+                    lengthOption = get.AddOptionDouble("Length", ref length, "Length of the slope in feet");
+                    widthOption = get.AddOptionDouble("Width", ref width, "Width of the slope in feet");
+                    existing = get.AddOption("ExistingLandform");
+                }
+                int detail = get.AddOptionList("Detail", Enum.GetNames<Detail>(), (int)Site.Detail);
+                int undo = get.AddOption("Undo"), redo = get.AddOption("Redo");
+                var result = get.Get(true);
+                s.Release();
+                if (result == GetResult.Point)
+                {
+                    switch (get.Bar)
+                    {
+                        case BarAction.Done: return Ask.Done;
+                        case BarAction.Gentler: Site.StepGrade(-1); return Ask.Slope;
+                        case BarAction.Steeper: Site.StepGrade(1); return Ask.Slope;
+                        case BarAction.Detail: Site.NextDetail(); return Ask.Detail;
+                        case BarAction.Existing: return Ask.Existing;
+                    }
+                    doc.Views.Redraw();             // the other views catch up after the stroke
+                    continue;
+                }
+                if (result == GetResult.Undo) s.Undo();
+                else if (result == GetResult.Option)
+                {
+                    int o = get.Option().Index;
+                    if (o == raise) s.Picked = BrushTool.Raise;
+                    else if (o == level) s.Picked = BrushTool.Level;
+                    else if (o == smooth) s.Picked = BrushTool.Smooth;
+                    else if (o == line) s.Lining = true;
+                    else if (o == delete) s.LineTool.Delete();
+                    else if (o == elevationOption) s.LineTool.SetElevation(elevation.CurrentValue);
+                    else if (o == sizeOption) s.Size = size.CurrentValue;
+                    else if (o == strengthOption) s.Strength = strength.CurrentValue;
+                    else if (o == featherOption) s.Feather = feather.CurrentValue;
+                    else if (o == slopeOption) { Site.Grade = grade.CurrentValue; return Ask.Slope; }
+                    else if (o == lengthOption) { Site.Length = length.CurrentValue; return Ask.Site; }
+                    else if (o == widthOption) { Site.Width = width.CurrentValue; return Ask.Site; }
+                    else if (o == existing) return Ask.Existing;
+                    else if (o == detail)
+                    {
+                        var chosen = (Detail)get.Option().CurrentListOptionIndex;
+                        if (chosen != Site.Detail) { Site.Detail = chosen; return Ask.Detail; }
+                    }
+                    else if (o == undo) s.Undo();
+                    else if (o == redo) s.Redo();
+                }
+                else return Ask.Done;                   // Enter or Esc: the work stays, and Rhino's undo takes it back
+                doc.Views.Redraw();
+            }
+        }
+        finally { clock.Stop(); clock.Dispose(); }
+    }
+
+    /// <summary>One press of the mouse, from Rhino's point picker with all its drafting aids switched off.</summary>
+    sealed class BrushPoint : GetPoint
+    {
+        readonly BrushSession _s;
+        readonly BrushBar _bar;
+        System.Drawing.RectangleF _box;
+
+        public BrushPoint(BrushSession session, BrushBar bar)
+        {
+            _s = session; _bar = bar;
+            AcceptNothing(true);
+            AcceptUndo(true);
+            PermitObjectSnap(false); PermitOrthoSnap(false); PermitElevatorMode(0);
+            PermitTabMode(false); PermitConstraintOptions(false); PermitFromOption(false);
+            EnableObjectSnapCursors(false);
+            FullFrameRedrawDuringGet = true;
+        }
+
+        public BarAction Bar { get; private set; }
+
+        protected override void OnMouseDown(GetPointMouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            _bar.View = e.Viewport.Id;
+            (Bar, _box) = _bar.Hit(e.Viewport, e.WindowPoint);
+            _s.Quiet();
+            switch (Bar)
+            {
+                case BarAction.Raise: _s.Picked = BrushTool.Raise; break;
+                case BarAction.Level: _s.Picked = BrushTool.Level; break;
+                case BarAction.Smooth: _s.Picked = BrushTool.Smooth; break;
+                case BarAction.Line: _s.Lining = true; break;
+                case BarAction.Size: case BarAction.Strength: case BarAction.Feather:
+                    _s.Point(e.Viewport, new(e.Viewport.Size.Width / 2, e.Viewport.Size.Height * 11 / 20));       // the ring shows the setting
+                    _bar.Slide(Bar, _box, e.WindowPoint.X);
+                    break;
+                case BarAction.LetGo: _s.LineTool.Delete(); break;
+                case BarAction.MakeLevel: _s.LineTool.MakeLevel(); break;
+                case BarAction.Remove: _s.LineTool.Remove(); break;
+                case BarAction.Undo: _s.Undo(); break;
+                case BarAction.Redo: _s.Redo(); break;
+                case BarAction.None when _s.Lining: _s.LineTool.Press(e.Viewport, e.WindowPoint); break;
+                case BarAction.None:
+                    _s.Digging = e.ShiftKeyDown;
+                    _s.Point(e.Viewport, e.WindowPoint);
+                    _s.Press();
+                    break;
+            }
+        }
+
+        protected override void OnMouseMove(GetPointMouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            _bar.View = e.Viewport.Id;
+            if (Bar is BarAction.Size or BarAction.Strength or BarAction.Feather) { _bar.Slide(Bar, _box, e.WindowPoint.X); return; }
+            _bar.Hover = _s.Stroking || _s.LineTool.Dragging ? BarAction.None : _bar.Hit(e.Viewport, e.WindowPoint).Action;
+            if (_bar.Hover != BarAction.None) { _s.Leave(); return; }
+            if (_s.Lining) { _s.LineTool.Move(e.Viewport, e.WindowPoint); return; }
+            _s.Point(e.Viewport, e.WindowPoint);
+            if (_s.Stroking && _s.Waited > 0.008) _s.Advance();
+        }
+    }
+}

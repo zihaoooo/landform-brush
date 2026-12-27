@@ -1,0 +1,336 @@
+using System.Drawing;
+using LandformBrush.Core;
+using Rhino.Display;
+using Rhino.Geometry;
+using Ink = Eto.Drawing.Color;
+
+namespace LandformBrush.RhinoPlugin;
+
+enum BarAction { None, Panel, Raise, Level, Smooth, Line, Size, Strength, Feather, LetGo, MakeLevel, Remove, Undo, Redo, Done, Gentler, Slope, Steeper, Detail, Existing }
+
+/// <summary>
+/// What the brush shows: the ring, the figure for scale, a label beside it, a section, and a bar at the top of the active view. With
+/// Line in hand the sliders make way for the line that is selected. Before the first stroke a second row sets up the ground.
+/// </summary>
+sealed class BrushBar : IDisposable
+{
+    const float Top = 26, Height = 56, RowTop = Top + Height + 8, RowHeight = 34, Margin = 10;
+    const double Least = 2, Most = 160;             // brush widths on the slider, in feet
+
+    readonly BrushSession _s;
+    readonly SectionView _section;
+    readonly Picture _bar = new(), _row = new(), _hint = new();
+    float _dpi = 1;
+
+    public BrushBar(BrushSession session)
+    {
+        _s = session;
+        _section = new SectionView(session);
+        _s.Display.OnGround = DrawBrush;
+        _s.Display.OnScreen = DrawScreen;
+        _s.Display.OnTop = e => { if (_s.Lining) _s.LineTool.Draw(e); };
+    }
+
+    public void Dispose() { _bar.Dispose(); _row.Dispose(); _hint.Dispose(); }
+
+    /// <summary>The view under the pointer. Only this one shows the bar.</summary>
+    public Guid View { get; set; }
+    /// <summary>The button or slider under the pointer.</summary>
+    public BarAction Hover { get; set; }
+
+    // ---- layout, in units of one point of the screen ----
+
+    /// <summary>One thing in the bar: where it starts and how wide it is.</summary>
+    readonly record struct Item(BarAction Action, float X, float Width);
+
+    sealed record Plan(float Unit, bool Compact, float Width, List<Item> Items, float RowWidth, List<Item> Row, float ViewWidth)
+    {
+        public float X => (ViewWidth - Width) / 2;
+        public float RowX => (ViewWidth - RowWidth) / 2;
+    }
+
+    Plan Arrange(int pixels)
+    {
+        float wide = pixels / _dpi;
+        bool compact = wide < 800;
+        float least = 566, unit = _dpi * Math.Min(1, (wide - 12) / least);
+        var items = new List<Item>(); float x = 7;
+        void Add(BarAction a, float w, float gap = 2) { items.Add(new(a, x, w)); x += w + gap; }
+        float tool = compact ? 42 : 62, slider = compact ? 86 : 116;
+        Add(BarAction.Raise, tool); Add(BarAction.Level, tool); Add(BarAction.Smooth, tool); Add(BarAction.Line, tool, 14);
+        if (!_s.Lining) { Add(BarAction.Size, slider, 6); Add(BarAction.Strength, slider, 6); Add(BarAction.Feather, slider, 14); }
+        else
+        {
+            float end = x + 3 * slider + 12, at = end;
+            void Before(BarAction a, float w) { at -= w; items.Add(new(a, at, w)); at -= 5; }
+            if (_s.LineTool.Selected is { } l)
+            {
+                Before(BarAction.Remove, 62);
+                if (_s.LineTool.Loose is { } p) Before(BarAction.LetGo, p.Extra ? 78 : 54);
+                if (l.Closed && (l.RiseX != 0 || l.RiseY != 0)) Before(BarAction.MakeLevel, 54);
+            }
+            x = end + 14;
+        }
+        Add(BarAction.Undo, 34, 0); Add(BarAction.Redo, 34, 8); Add(BarAction.Done, compact ? 54 : 64, 0);
+        float width = x + 7;
+        var row = new List<Item>(); x = 7;
+        if (_s.Untouched)
+        {
+            void Next(BarAction a, float w, float gap) { row.Add(new(a, x, w)); x += w + gap; }
+            if (_s.Fresh) { Next(BarAction.Gentler, 26, 0); Next(BarAction.Slope, 84, 0); Next(BarAction.Steeper, 26, 12); }
+            Next(BarAction.Detail, 104, _s.Fresh ? 12 : 0);
+            if (_s.Fresh) Next(BarAction.Existing, 158, 0);
+        }
+        return new(unit, compact, width, items, x + 7, row, pixels / unit);
+    }
+
+    /// <summary>The button or slider under a pixel, or the bar itself between them.</summary>
+    public (BarAction Action, RectangleF Box) Hit(RhinoViewport view, System.Drawing.Point p)
+    {
+        if (view.Id != View) return default;
+        var a = Arrange(view.Size.Width);
+        RectangleF Box(float x, float y, float w, float h) => new(x * a.Unit, y * a.Unit, w * a.Unit, h * a.Unit);
+        foreach (var i in a.Items) if (Box(a.X + i.X, Top + 4, i.Width, Height - 8) is var box && box.Contains(p)) return (i.Action, box);
+        foreach (var i in a.Row) if (Box(a.RowX + i.X, RowTop, i.Width, RowHeight) is var box && box.Contains(p)) return (i.Action == BarAction.Slope ? BarAction.Panel : i.Action, box);
+        if (Box(a.X, Top, a.Width, Height).Contains(p) || a.Row.Count > 0 && Box(a.RowX, RowTop, a.RowWidth, RowHeight).Contains(p) || _section.Box.Contains(p)) return (BarAction.Panel, default);
+        return default;
+    }
+
+    /// <summary>Sets a slider from the pointer.</summary>
+    public void Slide(BarAction which, RectangleF box, int x)
+    {
+        double t = Math.Clamp((x - box.Left - Inset * box.Width) / (box.Width * (1 - 2 * Inset)), 0, 1);
+        if (which == BarAction.Strength) { _s.Strength = 1 + 9 * t; return; }
+        if (which == BarAction.Feather) { _s.Feather = Math.Round(20 * t) * 5; return; }
+        double size = Least * Math.Pow(Most / Least, t), step = size < 20 ? 1 : 5;
+        _s.Size = Math.Round(size / step) * step;
+    }
+    const double Inset = 0.08;
+
+    double Position(BarAction which) => which == BarAction.Strength ? (_s.Strength - 1) / 9 : which == BarAction.Feather ? _s.Feather / 100
+        : Math.Clamp(Math.Log(_s.Size / Least) / Math.Log(Most / Least), 0, 1);
+
+    // ---- drawing on the screen ----
+
+    void DrawScreen(DrawEventArgs e)
+    {
+        _section.DrawEnds(e, Math.Max(1, e.Display.DpiScale));
+        if (e.Viewport.Id != View) return;
+        _s.Dpi = _dpi = Math.Max(1, e.Display.DpiScale);
+        var a = Arrange(e.Viewport.Size.Width);
+        _section.Draw(e, a.Unit);
+        DrawLabel(e);
+        DrawBar(e, a);
+        DrawHint(e, a);
+    }
+
+    static Ink Ink(Color c) => Eto.Drawing.Color.FromArgb(c.R, c.G, c.B, c.A);
+
+    void DrawBar(DrawEventArgs e, Plan a)
+    {
+        bool undo = _s.History.CanUndo, redo = _s.History.CanRedo;
+        var info = _s.Lining ? _s.LineTool.Info : default;
+        bool extra = _s.LineTool.Loose?.Extra == true;
+        string key = $"{Picked}|{BrushColor.ToArgb()}|{Hover}|{_s.Size}|{_s.Strength}|{_s.Feather}|{undo}|{redo}|{info}|{extra}|{string.Join(',', a.Items)}";
+        _bar.Draw(e.Display, key, (a.X - Margin) * a.Unit, (Top - Margin) * a.Unit, a.Width + 2 * Margin, Height + 2 * Margin + 4, a.Unit, g =>
+        {
+            Paint.Sheet(g, a.Width, Height);
+            float mid = Margin + Height / 2;
+            foreach (var i in a.Items)
+            {
+                float x = Margin + i.X, c = x + i.Width / 2;
+                bool over = i.Action == Hover, on = i.Action == Picked;
+                void Back(Ink fill) => g.FillPath(fill, Eto.Drawing.GraphicsPath.GetRoundRect(new(x, Margin + 6, i.Width, Height - 12), 7));
+                switch (i.Action)
+                {
+                    case BarAction.Raise or BarAction.Level or BarAction.Smooth or BarAction.Line:
+                        if (on) Back(Ink(ColorOf(i.Action))); else if (over) Back(Paint.Hover);
+                        var ink = on ? Eto.Drawing.Colors.White : Paint.Ink;
+                        Paint.Icon(g, i.Action, ink, c, a.Compact ? mid : mid - 7, a.Compact ? 25 : 23);
+                        if (!a.Compact) Paint.Text(g, i.Action == BarAction.Raise ? "Raise / dig" : i.Action.ToString(), Paint.Type(10.5f), ink, c, mid + 14, 0.5f);
+                        break;
+                    case BarAction.Size or BarAction.Strength or BarAction.Feather:
+                        if (over) Back(Paint.Hover);
+                        string value = i.Action switch { BarAction.Size => Feet(_s.Size), BarAction.Strength => $"{_s.Strength:0}", _ => $"{_s.Feather:0}" };
+                        float from = x + (float)Inset * i.Width, to = x + (1 - (float)Inset) * i.Width, at = from + (float)Position(i.Action) * (to - from), y = mid + 10;
+                        Paint.Text(g, i.Action.ToString(), Paint.Type(11), Paint.Muted, from, mid - 9);
+                        Paint.Text(g, value, Paint.Type(12.5f, true), Paint.Ink, to, mid - 9, 1);
+                        g.FillPath(Paint.Hair, Eto.Drawing.GraphicsPath.GetRoundRect(new(from, y - 2, to - from, 4), 2));
+                        if (at - from > 4) g.FillPath(Ink(BrushColor), Eto.Drawing.GraphicsPath.GetRoundRect(new(from, y - 2, at - from, 4), 2));
+                        g.FillEllipse(Ink(BrushColor), at - 6.5f, y - 6.5f, 13, 13); g.FillEllipse(Eto.Drawing.Colors.White, at - 4, y - 4, 8, 8);
+                        break;
+                    case BarAction.Undo or BarAction.Redo:
+                        bool can = i.Action == BarAction.Undo ? undo : redo;
+                        if (over && can) Back(Paint.Hover);
+                        Paint.Icon(g, i.Action, can ? Paint.Ink : Paint.Pale, c, mid, 19);
+                        break;
+                    case BarAction.Done:
+                        g.FillPath(over ? Eto.Drawing.Color.FromArgb(84, 74, 62) : Paint.Ink, Eto.Drawing.GraphicsPath.GetRoundRect(new(x, mid - 16, i.Width, 32), 8));
+                        Paint.Text(g, "Done", Paint.Type(13, true), Eto.Drawing.Colors.White, c, mid, 0.5f);
+                        break;
+                    default:
+                        g.FillPath(over ? Paint.Hover : Eto.Drawing.Colors.White, Eto.Drawing.GraphicsPath.GetRoundRect(new(x, mid - 13, i.Width, 26), 6));
+                        using (var edge = new Eto.Drawing.Pen(Paint.Hair, 1)) g.DrawPath(edge, Eto.Drawing.GraphicsPath.GetRoundRect(new(x, mid - 13, i.Width, 26), 6));
+                        Paint.Text(g, i.Action switch { BarAction.LetGo => extra ? "Take point" : "Let go", BarAction.MakeLevel => "Level it", _ => "Remove" }, Paint.Type(11.5f),
+                            i.Action == BarAction.Remove ? Paint.Alarm : Paint.Ink, c, mid, 0.5f);
+                        break;
+                }
+            }
+            void Rule(BarAction after) { var i = a.Items.First(q => q.Action == after); g.FillRectangle(Paint.Hair, Margin + i.X + i.Width + 6.5f, Margin + 11, 1, Height - 22); }
+            Rule(BarAction.Line);
+            float left = a.Items.First(q => q.Action == BarAction.Undo).X;
+            g.FillRectangle(Paint.Hair, Margin + left - 7.5f, Margin + 11, 1, Height - 22);
+            if (!_s.Lining) return;
+            var line = a.Items.First(q => q.Action == BarAction.Line);
+            float text = Margin + line.X + line.Width + 18;
+            Paint.Text(g, info.Title, Paint.Type(a.Compact ? 11.5f : 13, true), Paint.Ink, text, mid - 8);
+            Paint.Text(g, info.Detail, Paint.Type(a.Compact ? 10.5f : 11.5f), Paint.Muted, text, mid + 9);
+        });
+        if (a.Row.Count == 0) return;
+        _row.Draw(e.Display, $"{Hover}|{Site.GradeText}|{Site.Detail}|{a.Row.Count}", (a.RowX - Margin) * a.Unit, (RowTop - Margin) * a.Unit, a.RowWidth + 2 * Margin, RowHeight + 2 * Margin + 4, a.Unit, g =>
+        {
+            Paint.Sheet(g, a.RowWidth, RowHeight, round: 9);
+            float mid = Margin + RowHeight / 2;
+            foreach (var i in a.Row)
+            {
+                float x = Margin + i.X, c = x + i.Width / 2;
+                if (i.Action == Hover) g.FillPath(Paint.Hover, Eto.Drawing.GraphicsPath.GetRoundRect(new(x, Margin + 4, i.Width, RowHeight - 8), 6));
+                string say = i.Action switch
+                {
+                    BarAction.Gentler => "–", BarAction.Steeper => "+", BarAction.Slope => $"Slope  {Site.GradeText}", BarAction.Detail => $"Detail  {Site.Detail}", _ => "Use existing landform",
+                };
+                Paint.Text(g, say, Paint.Type(12.5f, i.Action is BarAction.Gentler or BarAction.Steeper or BarAction.Slope), Paint.Ink, c, mid, 0.5f);
+            }
+        });
+    }
+
+    static string? Tip(BarAction a) => a switch
+    {
+        BarAction.Raise => "Drag to pile up earth. Hold Shift to dig.   Key 1",
+        BarAction.Level => "Press to pick an elevation, then drag to spread it.   Key 2",
+        BarAction.Smooth => "Drag over humps and hollows to even them out.   Key 3",
+        BarAction.Line => "Make walls and platforms from curves you drew.   Key 4",
+        BarAction.Size => "Brush width.   Keys [ and ]",
+        BarAction.Strength => "How fast earth moves.   Keys - and =",
+        BarAction.Feather => "0 ends the brush in a clean edge, 100 fades it out.   Keys Shift [ and Shift ]",
+        BarAction.LetGo => "The point follows the earth again.   Key Delete",
+        BarAction.MakeLevel => "Turn the platform level about its middle.",
+        BarAction.Remove => "Take this line out of the ground. Your curve stays.",
+        BarAction.Undo => "Undo.   Ctrl Z",
+        BarAction.Redo => "Redo.   Ctrl Y",
+        BarAction.Done => "Put the landform into the document.   Key Enter",
+        BarAction.Gentler => "Start from a gentler slope.",
+        BarAction.Steeper => "Start from a steeper slope.",
+        BarAction.Detail => "How fine the ground is. Auto fits this computer.",
+        BarAction.Existing => "Brush a mesh, surfaces or contour curves from your document.",
+        _ => null,
+    };
+
+    void DrawHint(DrawEventArgs e, Plan a)
+    {
+        bool alarm = _s.Notice != null;
+        string hint = _s.Notice ?? Tip(Hover) ?? (_s.Lining ? _s.LineTool.Hint : _s.Stroking ? "" : Tip(Picked)!.Split("   ")[0]);
+        if (hint == "") return;
+        var font = Paint.Type(12, alarm);
+        var parts = new List<string> { hint };
+        if (font.MeasureString(hint).Width + 40 > a.ViewWidth) parts = hint.Split("   ").ToList();
+        float width = Math.Min(a.ViewWidth - 8, parts.Max(p => font.MeasureString(p).Width) + 24), height = 9 + 17 * parts.Count;
+        float y = a.Row.Count > 0 ? RowTop + RowHeight + 7 : Top + Height + 7;
+        _hint.Draw(e.Display, $"{hint}|{alarm}", (a.ViewWidth - width) / 2 * a.Unit - Margin * a.Unit, (y - Margin) * a.Unit, width + 2 * Margin, height + 2 * Margin + 4, a.Unit, g =>
+        {
+            if (alarm) Paint.Sheet(g, width, height, Paint.Alarm, 8);
+            else g.FillPath(Eto.Drawing.Color.FromArgb(253, 252, 249, 190), Eto.Drawing.GraphicsPath.GetRoundRect(new(Margin, Margin, width, height), 8));
+            for (int k = 0; k < parts.Count; k++) Paint.Text(g, parts[k], font, alarm ? Eto.Drawing.Colors.White : Paint.Ink, Margin + width / 2, Margin + 13 + 17 * k, 0.5f);
+        });
+    }
+
+    static string Feet(double v) => $"{v:0.#} ft";
+
+    BarAction Picked => _s.Lining ? BarAction.Line : _s.Picked switch { BrushTool.Level => BarAction.Level, BrushTool.Smooth => BarAction.Smooth, _ => BarAction.Raise };
+
+    static Color ColorOf(BarAction a) => a switch { BarAction.Level => SectionView.Level, BarAction.Smooth => SectionView.Smooth, BarAction.Line => LineTool.Foot, _ => SectionView.Fill };
+    Color BrushColor => _s.Tool switch { BrushTool.Raise => SectionView.Fill, BrushTool.Dig => SectionView.Cut, BrushTool.Smooth => SectionView.Smooth, _ => SectionView.Level };
+
+    // ---- drawing on the ground ----
+
+    void DrawBrush(DrawEventArgs e)
+    {
+        if (e.Viewport.Id == View) _section.Aim(e.Viewport, Arrange(e.Viewport.Size.Width).Unit);
+        _section.DrawLine(e, Math.Max(1, e.Display.DpiScale));
+        if (_s.Lining || _s.At is not { } at) return;
+        double r = _s.Size / 2;
+        var ring = Ring(at, r);
+        var color = BrushColor;
+        int Px(double v) => Math.Max(1, (int)Math.Round(v * _dpi));
+        e.Display.PushDepthTesting(false);          // the part behind a rise stays faintly in sight
+        e.Display.DrawPolyline(ring, Color.FromArgb(60, color), Px(2));
+        e.Display.PopDepthTesting();
+        e.Display.DrawPolyline(ring, Color.FromArgb(45, color), Px(8));
+        e.Display.DrawPolyline(ring, color, Px(2.5));
+        double core = Stroke.Core(_s.Picked, _s.Feather / 100);          // the part that works at full strength
+        if (core is > 0.02 and < 0.98)
+        {
+            e.Display.DrawPolyline(Ring(at, r * core), Color.FromArgb(200, color), Px(1));
+            for (int k = 1; k < 4; k++) e.Display.DrawPolyline(Ring(at, r * (core + (1 - core) * k / 4)), Color.FromArgb(110 - 22 * k, color), 1);
+        }
+
+        // A person, 5 ft 8 in tall, standing on the ring and facing the viewer.
+        var side = e.Viewport.CameraX; side.Z = 0;
+        if (!side.Unitize()) side = Vector3d.XAxis;
+        var feet = On(at.X + side.X * r, at.Y + side.Y * r);
+        var up = e.Viewport.CameraDirection.IsParallelTo(Vector3d.ZAxis, 0.35) != 0 ? e.Viewport.CameraY : Vector3d.ZAxis;
+        foreach (var part in Person)
+            e.Display.DrawPolygon(part.Select(p => feet + (side * p.X + up * p.Y) * _s.Scale), Color.FromArgb(40, 36, 32), true);
+    }
+
+    void DrawLabel(DrawEventArgs e)
+    {
+        if (_s.Lining)
+        {
+            if (_s.LineTool.Label is { } l) DrawText(e, e.Viewport.WorldToClient(l.At), l.Text, l.Color);
+            return;
+        }
+        if (_s.At is not { } at) return;
+        double z = _s.Ground.HeightAt(at.X, at.Y), run = Math.Max(1, 2 * _s.Ground.Cell);
+        double gx = (_s.Ground.HeightAt(at.X + run, at.Y) - _s.Ground.HeightAt(at.X - run, at.Y)) / (2 * run), gy = (_s.Ground.HeightAt(at.X, at.Y + run) - _s.Ground.HeightAt(at.X, at.Y - run)) / (2 * run);
+        double grade = Math.Sqrt(gx * gx + gy * gy), moved = z - _s.StartedAt;
+        string text = _s.Target is { } level ? $"level at {level:0.0} ft" : $"{z:0.0} ft";
+        if (_s.Target == null) text += _s.Stroking && Math.Abs(moved) >= 0.05 ? $"   {(moved > 0 ? "+" : "–")}{Math.Abs(moved):0.0}" : grade < 0.005 ? "   flat" : $"   1:{1 / grade:0.#}";
+        if (_s.Resized) text += $"   {Feet(_s.Size)} wide";
+        DrawText(e, e.Viewport.WorldToClient(On(at.X, at.Y) + _s.Offset), text, BrushColor);
+    }
+
+    void DrawText(DrawEventArgs e, Point2d label, string text, Color color)
+    {
+        int size = (int)(13 * _dpi);
+        var box = e.Display.Measure2dText(text, new Point2d(0, 0), false, 0, size, "Segoe UI");
+        float w = box.Width + 18 * _dpi, h = size + 12 * _dpi;
+        var view = e.Viewport.Size;
+        float x = (float)label.X + 20 * _dpi, y = (float)label.Y + 18 * _dpi;
+        if (x + w > view.Width - 4) x = (float)label.X - 20 * _dpi - w;
+        if (y + h > view.Height - 4) y = (float)label.Y - 18 * _dpi - h;
+        var mid = new PointF(x + w / 2, y + h / 2);
+        e.Display.DrawRoundedRectangle(mid, w, h, h / 2, color, 0, Color.FromArgb(236, color));
+        e.Display.Draw2dText(text, Color.White, new Point2d(mid.X, mid.Y), true, size, "Segoe UI");
+    }
+
+    Point3d[] Ring(Point2d at, double r) => Enumerable.Range(0, 97)
+        .Select(k => 2 * Math.PI * (k % 96) / 96).Select(a => On(at.X + r * Math.Cos(a), at.Y + r * Math.Sin(a))).ToArray();
+
+    Point3d On(double x, double y)
+    {
+        var g = _s.Ground;
+        x = Math.Clamp(x, g.OriginX, g.OriginX + g.Width); y = Math.Clamp(y, g.OriginY, g.OriginY + g.Depth);
+        var (px, py) = g.Place(x, y);
+        return new Point3d(px, py, g.HeightAt(x, y) + 0.05) * _s.Scale;
+    }
+
+    // Convex pieces, in feet: across, up.
+    public static readonly Point2d[][] Person =
+    {
+        Enumerable.Range(0, 12).Select(k => new Point2d(0.33 * Math.Cos(k * Math.PI / 6), 5.25 + 0.42 * Math.Sin(k * Math.PI / 6))).ToArray(),
+        new Point2d[] { new(-0.55, 2.7), new(0.55, 2.7), new(0.75, 4.6), new(0.45, 4.8), new(-0.45, 4.8), new(-0.75, 4.6) },
+        new Point2d[] { new(-0.5, 0), new(-0.12, 0), new(-0.02, 2.8), new(-0.52, 2.8) },
+        new Point2d[] { new(0.12, 0), new(0.5, 0), new(0.52, 2.8), new(0.02, 2.8) },
+    };
+}
