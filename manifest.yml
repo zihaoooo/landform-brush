@@ -1,9 +1,9 @@
 name: landform-brush
-version: 0.5.2
+version: 0.6.0
 authors:
   - Zihao Zhang
 description: >-
-  Shape landform with a few brushes, live in the Rhino viewport, with 1 ft contours that redraw as you go. A curve becomes a retaining wall
+  Shape landform with a few brushes, live in the Rhino viewport, with 1 ft contours that redraw as you go. A curve drawn on the ground becomes a retaining wall
   or a platform. Free to use, in school and in practice. Made by Zihao Zhang, who teaches landscape architecture at the City College of New York.
 url: https://zihaozhang.cc/tools/landform-brush/
 icon: icon.png

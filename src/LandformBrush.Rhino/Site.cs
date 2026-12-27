@@ -44,7 +44,7 @@ static class Site
 
     /// <summary>The same ground with the detail now set. Its undo steps end here.</summary>
     public static BrushSession Refine(BrushSession old) => old.Untouched && old.Reread?.Invoke() is { } again ? again : Fit(old.Ground.Width, old.Ground.Depth, cell =>
-        new BrushSession(old.Doc, Terrain.Resample(old.Ground, cell), old.Offset, old.Lines.All)
+        new BrushSession(old.Doc, Terrain.Resample(old.Ground, cell), old.Offset, old.Lines.All, old.LineTool)
         { StoredId = old.StoredId, StoredSerial = old.StoredSerial, Originals = old.Originals })!;
 
     /// <summary>A ground read from meshes, surfaces or contour curves, or null with a reason on the command line.</summary>

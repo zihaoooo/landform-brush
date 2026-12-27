@@ -19,6 +19,7 @@ public sealed class LandformBrushCommand : Command
         var session = LandformBrushPlugin.Instance.Open(doc);
         if (session == null) return Result.Failure;
         // The model stands on plain paper while it is brushed: the grids of the views go away and come back.
+        bool away = false;
         var grids = doc.Views.Select(v => (v.ActiveViewport, v.ActiveViewport.ConstructionGridVisible, v.ActiveViewport.ConstructionAxesVisible)).ToList();
         foreach (var (v, _, _) in grids) v.ConstructionGridVisible = v.ConstructionAxesVisible = false;
         try
@@ -29,7 +30,9 @@ public sealed class LandformBrushCommand : Command
                 if (session.Lining) session.LineTool.Refresh();
                 var ask = Brush(doc, session);
                 session.Release();
-                if (ask == Ask.Done) break;
+                session.LineTool.StopDrawing();
+                away = ask == Ask.Away;
+                if (ask is Ask.Done or Ask.Away) break;
                 session.Display.Enabled = false;
                 var next = ask switch
                 {
@@ -48,11 +51,13 @@ public sealed class LandformBrushCommand : Command
             foreach (var (v, grid, axes) in grids) (v.ConstructionGridVisible, v.ConstructionAxesVisible) = (grid, axes);
             doc.Views.Redraw();
         }
+        RhinoApp.WriteLine("The landform is in the document. Run LandformBrush to go on shaping it.");
+        if (away) LandformBrushPlugin.Instance.Return.Expect(doc);
         return Result.Success;
     }
 
-    /// <summary>What ends a spell of brushing: the user is done, or wants another ground.</summary>
-    enum Ask { Done, Slope, Site, Detail, Existing }
+    /// <summary>What ends a spell of brushing: the user is done, went to another command with Line in hand, or wants another ground.</summary>
+    enum Ask { Done, Away, Slope, Site, Detail, Existing }
 
     static BrushSession? PickLandform(RhinoDoc doc)
     {
@@ -73,10 +78,12 @@ public sealed class LandformBrushCommand : Command
         void Redraw() => doc.Views.ActiveView.Redraw();
         using var keys = new BrushKeys(by => { s.StepSize(by); Redraw(); }, by => { s.Strength += by; Redraw(); },
             by => { s.Feather += 5 * by; Redraw(); },
-            () => { if (!s.Lining || s.LineTool.Selected == null) return false; s.LineTool.Delete(); doc.Views.Redraw(); return true; },
+            () => { if (!s.Lining || !s.LineTool.Drawing && s.LineTool.Selected == null) return false; if (s.LineTool.StepBack()) { doc.Views.Redraw(); return true; } s.LineTool.Delete(); doc.Views.Redraw(); return true; },
             () => { if (!s.Lining || !s.LineTool.Escape()) return false; doc.Views.Redraw(); return true; },
-            k => { if (s.Stroking || s.LineTool.Dragging) return; if (k == 3) s.Lining = true; else s.Picked = new[] { BrushTool.Raise, BrushTool.Level, BrushTool.Smooth }[k]; s.Quiet(); doc.Views.Redraw(); },
+            k => { if (s.Stroking || s.LineTool.Dragging) return; s.Quiet(); if (k == 3) s.Lining = true; else s.Picked = new[] { BrushTool.Raise, BrushTool.Level, BrushTool.Smooth }[k]; doc.Views.Redraw(); },
             () => { s.Undo(); doc.Views.Redraw(); }, () => { s.Redo(); doc.Views.Redraw(); });
+
+        using var twice = new DoubleClick(s) { Enabled = true };
 
         // The clock keeps earth coming while the button is held and the hand is still.
         var clock = new Eto.Forms.UITimer { Interval = 0.015 };
@@ -94,7 +101,7 @@ public sealed class LandformBrushCommand : Command
             {
                 var get = new BrushPoint(s, bar);
                 keys.Fresh();
-                get.SetCommandPrompt(BrushKeys.Prompt + (s.Lining ? " fix and shape lines. Press Enter when done" : " brush the ground. Press Enter when done"));
+                get.SetCommandPrompt(BrushKeys.Prompt + (s.LineTool.Drawing ? " click the points of the curve. Press Enter to end it" : s.Lining ? " draw and shape lines. Press Enter when done" : " brush the ground. Press Enter when done"));
                 int raise = get.AddOption("Raise"), level = get.AddOption("Level"), smooth = get.AddOption("Smooth"), line = get.AddOption("Line");
                 int delete = -1, elevationOption = -1;
                 var elevation = new OptionDouble(s.LineTool.Elevation ?? 0);
@@ -126,7 +133,7 @@ public sealed class LandformBrushCommand : Command
                 {
                     switch (get.Bar)
                     {
-                        case BarAction.Done: return Ask.Done;
+                        case BarAction.Done: if (s.LineTool.Finish()) return Ask.Done; break;
                         case BarAction.Gentler: Site.StepGrade(-1); return Ask.Slope;
                         case BarAction.Steeper: Site.StepGrade(1); return Ask.Slope;
                         case BarAction.Detail: Site.NextDetail(); return Ask.Detail;
@@ -160,11 +167,29 @@ public sealed class LandformBrushCommand : Command
                     else if (o == undo) s.Undo();
                     else if (o == redo) s.Redo();
                 }
+                else if (result == GetResult.Nothing && s.LineTool.Drawing) s.LineTool.Finish();
+                else if (result == GetResult.Cancel && s.Lining && !keys.Left) return Ask.Away;
                 else return Ask.Done;                   // Enter or Esc: the work stays, and Rhino's undo takes it back
                 doc.Views.Redraw();
             }
         }
         finally { clock.Stop(); clock.Dispose(); }
+    }
+
+    /// <summary>Ends a curve being drawn at a double-click, whose second press the point picker does not pass on.</summary>
+    sealed class DoubleClick : Rhino.UI.MouseCallback, IDisposable
+    {
+        readonly BrushSession _s;
+        public DoubleClick(BrushSession session) => _s = session;
+        public void Dispose() => Enabled = false;
+
+        protected override void OnMouseDoubleClick(Rhino.UI.MouseCallbackEventArgs e)
+        {
+            if (!_s.LineTool.Drawing || e.MouseButton != Rhino.UI.MouseButton.Left) return;
+            _s.LineTool.Finish();
+            e.Cancel = true;
+            _s.Doc.Views.Redraw();
+        }
     }
 
     /// <summary>One press of the mouse, from Rhino's point picker with all its drafting aids switched off.</summary>

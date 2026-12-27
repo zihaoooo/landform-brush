@@ -3,7 +3,7 @@
 # Landform Brush
 
 Shape landform in Rhino 8 with a brush. Drag to pile earth up, dig it out, level it or smooth it, and the contours redraw while you drag.
-Click a curve and it becomes a retaining wall or a platform that you can go on shaping. Start from a plain slope or from your own site.
+Draw a curve on the ground and it becomes a retaining wall or a platform that you can go on shaping. Start from a plain slope or from your own site.
 
 ![A curved wall on the slope, with its top and foot lines, the live section and the line A to A′ where it is cut](docs/wall.jpg)
 
@@ -22,7 +22,7 @@ Updates and removal are in the same window.
 **With the setup file**, for a computer where that does not work:
 
 1. Save your work and close Rhino.
-2. Download `LandformBrush-0.5.2-Setup.exe` from the [releases](https://github.com/zihaoooo/landform-brush/releases) and double-click it. The file is not signed, so Windows may show "Windows protected your PC": click
+2. Download `LandformBrush-0.6.0-Setup.exe` from the [releases](https://github.com/zihaoooo/landform-brush/releases) and double-click it. The file is not signed, so Windows may show "Windows protected your PC": click
    **More info**, then **Run anyway**.
 3. Click **Install**, then **Finish**. Rhino opens with a slope, ready to brush.
 
@@ -47,9 +47,16 @@ The line on the ground from **A** to **A′** shows in every view where it is cu
 
 ## Walls and platforms
 
-1. Draw a curve in the Top view, flat, with any of Rhino's curve tools and **Project** on. Outside the command, curves lying under the
-   ground show through it from above.
-2. Run `LandformBrush`, click **Line**, and click the curve. Or select the curve first and run the command.
+1. Click **Line**, then click on the ground, in any view. Every click sets a control point, as in Rhino's `Curve` command, and the curve lies
+   on the ground as you go. Two points make a straight line.
+2. Press Enter or double-click to end it as a wall. Click the first point again to close it into a platform.
+
+Ctrl+Z takes back the last point, and Esc drops the curve. The curve goes into the document with the ground, on the current layer. While a line is
+selected, the first click on empty ground lets it go and the next one draws.
+
+**To use a curve you already have**, from a plan or drawn with Rhino's own tools for exact corners, click **Line** and click the curve: it shows
+in blue on the ground. Or select it first and run the command. It may be flat or drawn over the surface; only its plan counts. When you start a
+Rhino curve tool while Line is in hand, the brush makes way for it and comes back when the curve is done.
 
 A **closed curve becomes a platform**, level at the average height of the ground inside it. Drag its middle point to lift it, or one of its
 four end points to tilt it about the opposite end. Brushes leave the platform as it is.
@@ -62,11 +69,11 @@ the wall itself: click it, and its two lines appear, the orange top and the teal
 | Move the wall in plan | Drag a square on its foot. The wall keeps its elevations, the earth against it comes along, and your curve in the document moves along when you finish |
 | Raise or lower the top | Drag a round point on the top up or down, in Perspective. The earth behind follows |
 | Lean the wall back | Drag a point back from the foot, up to 20 ft. In the Top view every drag leans |
-| Add a point | Click the top of the selected wall between two points |
+| Add a point | Click the orange top of the selected wall between two points. A point shows under the pointer where it will go. Zoom in when the points stand close together |
 | Let a point go | Click it, then **Let go** in the bar or Delete. It follows the earth again. A point you added is taken away |
 | Shape another line | Click it. Click empty ground or press Esc to select nothing |
 | Lift or tilt a platform in the Top view | Drag its points up the screen. **Level it** in the bar takes the tilt away |
-| Take a line out of the ground | Select it and click **Remove** in the bar. The ground under it comes back, and your curve stays in the document |
+| Take a line out of the ground | Select it and click **Remove** in the bar. The ground under it comes back, and a curve that was in the document stays there |
 | Type an exact elevation | Click a platform or a point, then **Elevation** in the command line |
 | Redraw a line | Finish, edit the curve in Rhino, and run `LandformBrush` again |
 
@@ -98,10 +105,10 @@ is hidden when you finish, never changed; Rhino's `Show` brings it back.
 | Change the strength, 1 to 10 | `-` and `=`, or drag **Strength** in the bar. It sets how fast earth rises, and how quickly Level reaches its elevation: at 10 at once, lower more gently |
 | Change the feather, 0 to 100 | Shift+`[` and Shift+`]`, or drag **Feather** in the bar. At 0 the brush ends in a clean edge, at 100 it fades out slowly. Raise, Level and Smooth each keep their own. The thin inner ring marks the part that works at full strength |
 | Make the ground lighter or finer | **Detail**: Auto, Fine, Medium or Light, in the bar before the first stroke and in the command line at any time. Changing it after a stroke keeps the ground and clears the undo steps |
-| Undo or redo a stroke | Ctrl+Z, Ctrl+Y, or the bar |
+| Undo or redo a stroke | Ctrl+Z, Ctrl+Y, or the bar. While a curve is being drawn, Ctrl+Z takes back its last point |
 | Move the view | Rhino's own mouse controls: right-drag to orbit, wheel to zoom. A right-click without a drag should act as Enter and finish; run the command again to go on |
-| Call off a drag, or let go of a line | Esc |
-| Finish | Enter, **Done**, or Esc when nothing is held. All three keep the work |
+| Call off a drag or a curve being drawn, or let go of a line | Esc |
+| Finish | Enter, **Done**, or Esc when nothing is held. All three keep the work. While a curve is being drawn, Enter ends the curve |
 
 The ring shows the brush on the ground at its real size, with its width and the elevation under the pointer. The figure beside
 it is 5 ft 8 in tall.
@@ -112,7 +119,7 @@ everything since the command started as one step.
 
 ## Good to know
 
-- Version 0.5 is young. It has been tried in Rhino 8.38 for Windows on one computer. Save your file before a long session, and please report what goes wrong in the
+- Version 0.6 is young. It has been tried in Rhino 8.38 for Windows on one computer. Save your file before a long session, and please report what goes wrong in the
   [issues](https://github.com/zihaoooo/landform-brush/issues).
 - Sizes, elevations and contours are in feet, in a document of any unit.
 - A landform saved at the finest detail makes a file of about 28 MB.

@@ -14,6 +14,8 @@ sealed class BrushKeys : IDisposable
     readonly nint _hook;
 
     bool _escaped;
+    /// <summary>Whether the user pressed Esc to end the command. Otherwise a command that is cancelled made way for another one.</summary>
+    public bool Left { get; private set; }
     int _typed;                             // characters now on the command line: once an option is being typed, as in Size=42, every key belongs to it
 
     /// <summary>How every prompt of the brush begins. At others, such as the one for an exact size, digits are typed as usual.</summary>
@@ -44,7 +46,7 @@ sealed class BrushKeys : IDisposable
                 _ => null,
             };
             if ((int)key == 0x2E && _typed == 0 && !ctrl && !alt && !shift) { bool used = !down || delete(); if (used) return 1; }      // Delete
-            if ((int)key == 0x1B) { if (down ? escape() : _escaped) { _escaped = down; return 1; } }        // Esc, which ends the command when there is nothing to let go
+            if ((int)key == 0x1B) { if (down ? escape() : _escaped) { _escaped = down; return 1; } if (down) Left = true; }        // Esc, which ends the command when there is nothing to let go
             if (down && act == null && !ctrl && !alt)
                 _typed = (int)key switch { 0x0D or 0x20 or 0x1B => 0, 0x08 => Math.Max(0, _typed - 1), >= '0' and <= 'Z' or >= 0x60 and <= 0x6F or >= 0xBA and <= 0xDF => _typed + 1, _ => _typed };
             if (act == null) return CallNextHookEx(0, code, key, state);

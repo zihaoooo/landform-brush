@@ -21,14 +21,14 @@ sealed class BrushSession : IDisposable
     Stroke? _stroke;
     double _last;
 
-    public BrushSession(RhinoDoc doc, Ground ground, Vector3d offset = default, IReadOnlyList<LandLine>? lines = null)
+    public BrushSession(RhinoDoc doc, Ground ground, Vector3d offset = default, IReadOnlyList<LandLine>? lines = null, LineTool? before = null)
     {
         Doc = doc; Ground = ground; Offset = offset; Scale = GroundStore.Scale(doc);
         History = new History(ground);
         Lines = new Lines(ground);
         if (lines != null) Lines.Set(lines);
         Display = new GroundDisplay(ground, Lines, Scale, offset);
-        LineTool = new LineTool(this);
+        LineTool = new LineTool(this, before);
         Before = (float[])ground.Z.Clone();
     }
 
@@ -72,8 +72,8 @@ sealed class BrushSession : IDisposable
     /// <summary>Whether the ground differs from what the document holds.</summary>
     public bool Changed { get; set; } = true;
 
-    /// <summary>The tool chosen in the bar: Raise, Level or Smooth. Shift turns Raise into Dig.</summary>
-    public BrushTool Picked { get => _picked; set { _picked = value; _lining = false; } }
+    /// <summary>The tool chosen in the bar: Raise, Level or Smooth. Shift turns Raise into Dig. A curve being drawn is ended first, and Line stays in hand when it cannot be used.</summary>
+    public BrushTool Picked { get => _picked; set { if (!LineTool.Finish()) return; _picked = value; _lining = false; } }
     public double Size { get => _size; set { _size = Math.Clamp(value, 1, 400); _resized = _clock.Elapsed.TotalSeconds; } }
     /// <summary>Whether the size was changed a moment ago.</summary>
     public bool Resized => _clock.Elapsed.TotalSeconds - _resized < 1.5;
@@ -200,8 +200,8 @@ sealed class BrushSession : IDisposable
         Changed = true;
     }
 
-    public void Undo() { if (_stroke == null && !LineTool.Dragging && History.CanUndo) Apply(History.Undo()); }
-    public void Redo() { if (_stroke == null && !LineTool.Dragging && History.CanRedo) Apply(History.Redo()); }
+    public void Undo() { if (LineTool.StepBack()) return; if (_stroke == null && !LineTool.Dragging && History.CanUndo) Apply(History.Undo()); }
+    public void Redo() { if (!LineTool.Drawing && _stroke == null && !LineTool.Dragging && History.CanRedo) Apply(History.Redo()); }
 
     public void Dispose() => Display.Enabled = false;
 }

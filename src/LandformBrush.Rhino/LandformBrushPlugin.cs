@@ -15,6 +15,7 @@ public sealed class LandformBrushPlugin : PlugIn
 {
     readonly Dictionary<uint, BrushSession> _sessions = new();      // one per open document, with its undo steps
     StoredGroundDisplay? _stored;
+    internal LineReturn Return { get; } = new();
 
     public LandformBrushPlugin() => Instance = this;
 
@@ -34,10 +35,11 @@ public sealed class LandformBrushPlugin : PlugIn
     internal BrushSession? Open(RhinoDoc doc)
     {
         var selected = doc.Objects.GetSelectedObjects(false, false).ToList();
-        // Curves drawn flat at one elevation are lines for the ground, not contours of it.
+        // Curves drawn flat at one elevation are lines for the ground, not contours of it. So are curves that rise and fall, once there is a ground: a contour is level.
         var heights = selected.Select(o => o.Geometry.GetBoundingBox(false)).ToList();
+        double flat = 0.01 * GroundStore.Scale(doc);
         bool plan = selected.Count > 0 && selected.All(o => o.Geometry is Curve && !GroundStore.IsOurs(o))
-            && heights.Max(b => b.Max.Z) - heights.Min(b => b.Min.Z) < 0.01 * GroundStore.Scale(doc);
+            && (heights.Max(b => b.Max.Z) - heights.Min(b => b.Min.Z) < flat || heights.Any(b => b.Max.Z - b.Min.Z > flat) && GroundStore.Find(doc, Guid.Empty) != null);
         if (plan) { doc.Objects.UnselectAll(); }
         var s = Open(doc, plan ? new() : selected);
         if (s == null) return null;

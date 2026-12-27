@@ -128,7 +128,7 @@ sealed class BrushBar : IDisposable
 
     void DrawBar(DrawEventArgs e, Plan a)
     {
-        bool undo = _s.History.CanUndo, redo = _s.History.CanRedo;
+        bool drawing = _s.LineTool.Drawing, undo = drawing || _s.History.CanUndo, redo = !drawing && _s.History.CanRedo;
         var info = _s.Lining ? _s.LineTool.Info : default;
         bool extra = _s.LineTool.Loose?.Extra == true;
         string key = $"{Picked}|{BrushColor.ToArgb()}|{Hover}|{_s.Size}|{_s.Strength}|{_s.Feather}|{undo}|{redo}|{info}|{extra}|{string.Join(',', a.Items)}";
@@ -204,19 +204,19 @@ sealed class BrushBar : IDisposable
         });
     }
 
-    static string? Tip(BarAction a) => a switch
+    string? Tip(BarAction a) => a switch
     {
         BarAction.Raise => "Drag to pile up earth. Hold Shift to dig.   Key 1",
         BarAction.Level => "Press to pick an elevation, then drag to spread it.   Key 2",
         BarAction.Smooth => "Drag over humps and hollows to even them out.   Key 3",
-        BarAction.Line => "Make walls and platforms from curves you drew.   Key 4",
+        BarAction.Line => "Draw walls and platforms on the ground, or use curves you have.   Key 4",
         BarAction.Size => "Brush width.   Keys [ and ]",
         BarAction.Strength => "How fast earth moves.   Keys - and =",
         BarAction.Feather => "0 ends the brush in a clean edge, 100 fades it out.   Keys Shift [ and Shift ]",
-        BarAction.LetGo => "The point follows the earth again.   Key Delete",
+        BarAction.LetGo => _s.LineTool.Loose?.Extra == true ? "Take away the point you added.   Key Delete" : "The point follows the earth again.   Key Delete",
         BarAction.MakeLevel => "Turn the platform level about its middle.",
-        BarAction.Remove => "Take this line out of the ground. Your curve stays.",
-        BarAction.Undo => "Undo.   Ctrl Z",
+        BarAction.Remove => _s.LineTool.KeepsCurve ? "Take this line out of the ground. Your curve stays." : "Take this line out of the ground.",
+        BarAction.Undo => _s.LineTool.Drawing ? "Take back the last point.   Ctrl Z" : "Undo.   Ctrl Z",
         BarAction.Redo => "Redo.   Ctrl Y",
         BarAction.Done => "Put the landform into the document.   Key Enter",
         BarAction.Gentler => "Start from a gentler slope.",

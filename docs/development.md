@@ -91,6 +91,10 @@ Tried in Rhino 8.38 for Windows with real mouse and keyboard input:
   a ground saved by version 0.4.
 - Version 0.5.2, driven by a script in Rhino in place of the mouse: pulling the foot of a wall with earth brushed against it outward, into the
   earth and in at its end, and moving its whole curve, each with undo.
+- Version 0.6, driven by a script in Rhino that sends mouse and key messages to the window, in a millimeter document: drawing a wall and a
+  platform in the Perspective view and a wall in Top; ending with Enter, a double-click, Done and a change of tool; taking back points; Esc; a drag as
+  a straight line; a curve that crosses another; undo and redo of a drawn wall; a change of Detail before finishing; the drawn curves in the
+  document; adding a point to a wall; Rhino's Polyline started with Line in hand and the return after it; a selected curve that rises and falls.
 - Gentler and flat slopes, every Detail level before the first stroke, and a change of Detail after one.
 - An existing mesh, a trimmed surface with a curved outline, 2 ft contour curves, and a mesh at survey coordinates near
   900,000 ft, each brushed, and all but the plain mesh saved, reopened and brushed on. Rhino's undo brings the original back.
@@ -116,5 +120,5 @@ Untested:
 3. Publish, signed in with the Rhino account that owns the package (`Yak.exe login`):
 
 ```powershell
-& "C:\Program Files\Rhino 8\System\Yak.exe" push dist\landform-brush-0.5.2-rh8_0-win.yak
+& "C:\Program Files\Rhino 8\System\Yak.exe" push dist\landform-brush-0.6.0-rh8_0-win.yak
 ```
