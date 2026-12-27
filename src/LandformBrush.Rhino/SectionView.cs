@@ -138,6 +138,11 @@ sealed class SectionView
             var (px, py) = g.Place(x, y);
             now.Add(((px - at.X) * _along.X + (py - at.Y) * _along.Y, g.HeightAt(x, y), g.HeightAt(x, y, _s.Before)));
         }
+        // A high mound stays in the frame, below the title and with room for the figure, as long as the lowest ground stays in it too.
+        double peak = now.Where(p => !double.IsNaN(p.U)).Select(p => Math.Max(p.Z, p.Was)).DefaultIfEmpty(_z).Max() + 7 + 26 * unit / scale;
+        double low = now.Where(p => !double.IsNaN(p.U)).Select(p => Math.Min(p.Z, p.Was)).DefaultIfEmpty(_z).Min() - 2;
+        double up = Math.Clamp(peak - z1, 0, Math.Max(0, low - z0));
+        z0 += up; z1 += up;
         double every = _span < 90 ? 5 : _span < 180 ? 10 : 20;
         for (double z = Math.Ceiling(z0 / every) * every; z < z1; z += every)
         {
@@ -170,7 +175,7 @@ sealed class SectionView
                 was0.Add(Flat(X(u0), Y(now[k - 1].Was), X(u1), Y(now[k].Was)));
             }
         bool In(double u) => !double.IsNaN(u) && X(u) >= box.X + 1 && X(u) <= box.Right - 1;
-        for (int k = 1; k < now.Count; k++) if (In(now[k - 1].U) && In(now[k].U)) top0.Add(Flat(X(now[k - 1].U), Y(now[k - 1].Z), X(now[k].U), Y(now[k].Z)));
+        for (int k = 1; k < now.Count; k++) if (In(now[k - 1].U) && In(now[k].U) && Math.Max(now[k - 1].Z, now[k].Z) > z0) top0.Add(Flat(X(now[k - 1].U), Y(now[k - 1].Z), X(now[k].U), Y(now[k].Z)));
         void All(List<(PointF A, PointF B)> lines, Color color, float wide) { foreach (var (a, b) in lines) e.Display.Draw2dLine(a, b, color, wide); }
         All(soil, Soil, step); All(fill, Color.FromArgb(236, 178, 146), step); All(cut, Color.FromArgb(190, 212, 234), step);
         All(was0, Muted, 1.2f * unit); All(top0, Ink, 2.2f * unit);
@@ -188,17 +193,18 @@ sealed class SectionView
                 e.Display.Draw2dLine(new PointF(X(u), top - 9 * unit), new PointF(X(u), top + 9 * unit), color, 2 * unit);
             }
         }
-        Figure(e, _s.Lining ? _span * 0.2 : Math.Min(_s.Size / 2 + 4, _span * 0.42), X, Y, now, scale);
+        Figure(e, _s.Lining ? _span * 0.2 : Math.Min(_s.Size / 2 + 4, _span * 0.42), X, Y, now, scale, box.Y);
         e.Display.Draw2dText(_s.Lining && _s.LineTool.Selected is { } l ? l.Closed ? "Section along the platform" : "Section across the wall" : "Section", Ink, new Point2d(box.X + w / 2, box.Y + 14 * unit), true, (int)(11 * unit), "Segoe UI");
         Letter(e, new PointF(box.X + 15 * unit, box.Y + 15 * unit), "A", unit); Letter(e, new PointF(box.Right - 15 * unit, box.Y + 15 * unit), "A′", unit);
     }
 
     // The same person as on the ground, for scale.
-    static void Figure(DrawEventArgs e, double u, Func<double, float> x, Func<double, float> y, List<(double U, double Z, double)> now, double scale)
+    static void Figure(DrawEventArgs e, double u, Func<double, float> x, Func<double, float> y, List<(double U, double Z, double)> now, double scale, float top)
     {
         var at = now.Where(p => !double.IsNaN(p.U)).OrderBy(p => Math.Abs(p.U - u)).FirstOrDefault();
         if (at == default || Math.Abs(at.U - u) > 3) return;
         float fx = x(at.U), fy = y(at.Z), s = (float)scale;
+        if (fy - 6 * s < top) return;
         e.Display.Draw2dLine(new PointF(fx, fy), new PointF(fx, fy - 4.7f * s), Ink, Math.Max(1.5f, 1.1f * s));
         e.Display.DrawRoundedRectangle(new PointF(fx, fy - 5.25f * s), 0.9f * s, 0.9f * s, 0.45f * s, Ink, 0, Ink);
     }
@@ -216,6 +222,13 @@ sealed class SectionView
             _z = _s.Ground.HeightAt(cut.At.X, cut.At.Y, _s.Before);
             double a = _s.Ground.HeightAt(cut.At.X + _along.X, cut.At.Y + _along.Y), b = _s.Ground.HeightAt(cut.At.X - _along.X, cut.At.Y - _along.Y);
             _z = (a + b) / 2;
+            if (l.Closed) return;
+            // Wide enough at true scale for the foot of the wall and the top of the earth behind it.
+            var tall = Enumerable.Range(-20, 41).Select(k => (X: cut.At.X + 2 * k * _along.X, Y: cut.At.Y + 2 * k * _along.Y))
+                .Where(p => _s.Ground.OnSite(p.X, p.Y)).Select(p => _s.Ground.HeightAt(p.X, p.Y)).ToList();
+            if (tall.Count == 0) return;
+            _span = Math.Clamp((tall.Max() - tall.Min() + 11) / 0.3, 80, 200);
+            _z = tall.Min() - 2 + 0.42 * 0.42 * _span;
             return;
         }
         if (_s.Lining) { _at = null; return; }

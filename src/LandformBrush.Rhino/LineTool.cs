@@ -179,8 +179,12 @@ sealed class LineTool
     Point3d[] FootLine(LandLine l, int n = 100) => Enumerable.Range(0, n + 1).Select(k => FootAt(l, l.Plan.Length * k / n)).ToArray();
 
     // Where the pointer is on a level plane through a point.
-    static Point3d? OnLevel(RhinoViewport view, System.Drawing.Point pixel, Point3d through) =>
-        view.GetFrustumLine(pixel.X, pixel.Y, out var ray) && Intersection.LinePlane(ray, new Plane(through, Vector3d.ZAxis), out double t) && t is >= 0 and <= 1 ? ray.PointAt(t) : null;
+    Point3d? OnLevel(RhinoViewport view, System.Drawing.Point pixel, Point3d through)
+    {
+        if (!_s.RayAt(view, pixel, out var from, out var d)) return null;
+        from = from * _s.Scale + _s.Offset;
+        return Intersection.LinePlane(new Line(from, from + d), new Plane(through, Vector3d.ZAxis), out double t) && t > 0 ? from + t * d : null;
+    }
 
     void MoveFoot(RhinoViewport view, System.Drawing.Point pixel, Pull p)
     {
