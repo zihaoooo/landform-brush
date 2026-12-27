@@ -89,6 +89,8 @@ Tried in Rhino 8.38 for Windows with real mouse and keyboard input:
   brushing with four views open; a site with a curved outline and a hole; an exact size typed in the command line, and the Size slider; digging with
   Shift and its blue in the section;
   a ground saved by version 0.4.
+- Version 0.5.2, driven by a script in Rhino in place of the mouse: pulling the foot of a wall with earth brushed against it outward, into the
+  earth and in at its end, and moving its whole curve, each with undo.
 - Gentler and flat slopes, every Detail level before the first stroke, and a change of Detail after one.
 - An existing mesh, a trimmed surface with a curved outline, 2 ft contour curves, and a mesh at survey coordinates near
   900,000 ft, each brushed, and all but the plain mesh saved, reopened and brushed on. Rhino's undo brings the original back.
@@ -114,5 +116,5 @@ Untested:
 3. Publish, signed in with the Rhino account that owns the package (`Yak.exe login`):
 
 ```powershell
-& "C:\Program Files\Rhino 8\System\Yak.exe" push dist\landform-brush-0.5.1-rh8_0-win.yak
+& "C:\Program Files\Rhino 8\System\Yak.exe" push dist\landform-brush-0.5.2-rh8_0-win.yak
 ```

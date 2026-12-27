@@ -28,6 +28,22 @@ public sealed class StrokeRecord : Step
         return new(i, j, Math.Min(i + Size, g.Nx) - 1, Math.Min(j + Size, g.Ny) - 1);
     }
 
+    /// <summary>What changed in the soft ground since a copy of it was made.</summary>
+    public static StrokeRecord Since(Ground g, float[] before)
+    {
+        var blocks = new Dictionary<int, float[]>();
+        for (int j = 0; j < g.Ny; j += Size)
+            for (int i = 0; i < g.Nx; i += Size)
+            {
+                int block = TileOf(g, i, j);
+                var data = new float[Size * Size];
+                var r = Nodes(g, block);
+                for (int y = r.J0; y <= r.J1; y++) before.AsSpan(y * g.Nx + r.I0, r.I1 - r.I0 + 1).CopyTo(data.AsSpan((y - r.J0) * Size));
+                if (!Same(g, block, data)) blocks[block] = data;
+            }
+        return new(blocks);
+    }
+
     internal static float[] Read(Ground g, int block)
     {
         var r = Nodes(g, block);

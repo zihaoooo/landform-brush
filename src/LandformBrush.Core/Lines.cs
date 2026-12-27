@@ -305,7 +305,7 @@ public sealed class Lines
     // ---- shaped walls ----
 
     /// <summary>Height of the soft ground at one side of a line, as it is or as shown.</summary>
-    double Edge(LandLine line, int side, double s, bool soft = false)
+    internal double Edge(LandLine line, int side, double s, bool soft = false)
     {
         int c = Index(line);
         var l = c < 0 || c >= _left.Length ? null : side > 0 ? _left[c] : _right[c];
@@ -392,9 +392,9 @@ public sealed class Lines
     }
 
     /// <summary>Nodes near a line: how far, how far along, on which side (+ left, - right), fading to 0 past an open end.</summary>
-    sealed record Around(int[] Node, float[] Distance, float[] S, float[] Side);
+    internal sealed record Around(int[] Node, float[] Distance, float[] S, float[] Side);
 
-    Around NodesAround(Plan plan) => _around.GetOrAdd(plan, p => new(() => Measure(p))).Value;
+    internal Around NodesAround(Plan plan) => _around.GetOrAdd(plan, p => new(() => Measure(p))).Value;
 
     /// <summary>Measures the ground around a wall in the background, so that the first drag of a point does not wait for it.</summary>
     public void Prepare(LandLine line) { if (!line.Closed) Task.Run(() => NodesAround(line.Plan)); }
@@ -431,7 +431,7 @@ public sealed class Lines
         return new(all.Select(a => a.Item1).ToArray(), all.Select(a => a.Item2).ToArray(), all.Select(a => a.Item3).ToArray(), all.Select(a => a.Item4).ToArray());
     }
 
-    static double Ease(double t) { t = Math.Clamp(t, 0, 1); return t * t * (3 - 2 * t); }
+    internal static double Ease(double t) { t = Math.Clamp(t, 0, 1); return t * t * (3 - 2 * t); }
 
     // How far back the earth goes behind a wall of this height: 3 times the height, levelling off softly towards the full reach.
     static double Width(double h)
@@ -506,17 +506,21 @@ public sealed class Lines
 public sealed class LineStep : Step
 {
     readonly Lines _lines;
+    readonly StrokeRecord? _earth;
     IReadOnlyList<LandLine> _other;
 
-    public LineStep(Lines lines, IReadOnlyList<LandLine> before) { _lines = lines; _other = before; }
+    /// <param name="earth">The soft ground that changed along with the lines, if any did.</param>
+    public LineStep(Lines lines, IReadOnlyList<LandLine> before, StrokeRecord? earth = null) { _lines = lines; _other = before; _earth = earth; }
 
-    public override bool IsEmpty => _other.SequenceEqual(_lines.All);
-    public override long Bytes => 1000;
+    public override bool IsEmpty => _other.SequenceEqual(_lines.All) && _earth is not { IsEmpty: false };
+    public override long Bytes => 1000 + (_earth?.Bytes ?? 0);
     internal override List<NodeRect> Swap(Ground g)
     {
         var now = _lines.All;
+        var earth = _earth?.Swap(g);
         var dirty = _lines.Set(_other);
         _other = now;
+        if (earth != null) dirty.AddRange(earth);
         return dirty;
     }
 }

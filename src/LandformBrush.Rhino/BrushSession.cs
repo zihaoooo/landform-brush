@@ -188,10 +188,13 @@ sealed class BrushSession : IDisposable
     /// <summary>Changes the lines and draws them, without an undo step. Finish with <see cref="Record"/>.</summary>
     public void Show(IReadOnlyList<LandLine> lines) => Display.Update(Lines.Set(lines).ToArray());
 
-    /// <summary>Adds an undo step for the change of lines since <paramref name="before"/>.</summary>
-    public void Record(IReadOnlyList<LandLine> before)
+    /// <summary>Draws soft ground that changed together with the lines.</summary>
+    public void ShowEarth(NodeRect changed) { if (!changed.IsEmpty) Display.Update(new[] { Lines.Settle(changed) }); }
+
+    /// <summary>Adds an undo step for the change of lines since <paramref name="before"/>, and of the soft ground when a copy of it from then is given.</summary>
+    public void Record(IReadOnlyList<LandLine> before, float[]? soft = null)
     {
-        var step = new LineStep(Lines, before);
+        var step = new LineStep(Lines, before, soft == null ? null : StrokeRecord.Since(Ground, soft));
         if (step.IsEmpty) return;
         History.Add(step);
         Changed = true;

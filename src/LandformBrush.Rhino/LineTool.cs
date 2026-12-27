@@ -42,6 +42,7 @@ sealed class LineTool
     {
         public required LandLine From; public required int Foot; public required System.Drawing.Point Start;
         public required Point3d At; public required Point3d Grab; public required Func<double, double> Share;
+        public required Carry Earth;
         public double X, Y; public string? Problem; public Point3d[]? On;
     }
 
@@ -98,19 +99,23 @@ sealed class LineTool
     public void Follow()
     {
         var before = _s.Lines.All;
+        float[]? soft = null;
         foreach (var line in before)
         {
             if (!Guid.TryParse(line.Id, out var id) || _s.Doc.Objects.FindId(id) is not { IsDeleted: false } o || PlanOf(o, _s.Scale, _s.Offset) is not { } plan) continue;
             if (plan.Closed == line.Closed && Same(plan, line.Plan)) continue;
             var others = _s.Lines.All.Where(l => l.Id != line.Id).ToList();
             var keep = _s.Lines.All;
+            Carry? carry = null; var earth = NodeRect.Empty;
+            if (!line.Closed && !plan.Closed && _s.Lines.Problem(plan, line.Id) == null) { soft ??= (float[])_s.Ground.H.Clone(); carry = new Carry(_s.Ground, _s.Lines, line); earth = carry.Apply(plan); }
             _s.Show(others);
             if (_s.Lines.Problem(plan) is { } why) { _s.Say($"An edited curve keeps its old place in the ground. {why}"); _drawn.Remove(line.Plan); _s.Show(keep); continue; }
             var made = plan.Closed != line.Closed ? _s.Lines.Make(line.Id, plan) : plan.Closed ? Moved(line, plan)
                 : Lines.Refit(line, plan);
             _s.Show(others.Append(made).ToList());
+            if (carry != null) _s.ShowEarth(earth.Union(carry.Rest()));
         }
-        _s.Record(before);
+        _s.Record(before, soft);
 
         static LandLine Moved(LandLine line, Plan plan)
         {
@@ -195,9 +200,8 @@ sealed class LineTool
         (p.X, p.Y) = (by.X, by.Y);
         var plan = p.From.Plan.Bent(p.Share, p.X, p.Y);
         p.Problem = _s.Lines.Problem(plan, p.From.Id);
-        // Over the soft ground, which has no lean and no shaped wall in it: that is where the foot will stand.
         int n = Math.Clamp((int)(plan.Length / 1.5), 8, 1000);
-        p.On = Enumerable.Range(0, n + 1).Select(k => plan.At(plan.Length * k / n)).Select(q => World((q.X, q.Y, _s.Ground.HeightAt(q.X, q.Y, _s.Ground.H) + 0.05))).ToArray();
+        p.On = Enumerable.Range(0, n + 1).Select(k => plan.At(plan.Length * k / n)).Select(q => World((q.X, q.Y, p.Earth.Foot(q.X, q.Y) + 0.05))).ToArray();
     }
 
     void DropFoot(Pull p)
@@ -211,8 +215,11 @@ sealed class LineTool
         if ((p.Problem ?? _s.Lines.Problem(plan, p.From.Id)) is { } why) { _s.Say($"The wall stays where it was. {why}"); return; }
         var before = _s.Lines.All;
         _drawn[plan] = curve;
+        var soft = (float[])_s.Ground.H.Clone();
+        var earth = p.Earth.Apply(plan);
         _s.Show(Replace(Lines.Refit(p.From, plan)));
-        _s.Record(before);
+        _s.ShowEarth(earth.Union(p.Earth.Rest()));
+        _s.Record(before, soft);
         if (Selected is { } made) _s.Lines.Prepare(made);
         Refresh();
     }
@@ -328,7 +335,8 @@ sealed class LineTool
             var stations = Lines.FootStations(standing.Plan); var at = FootAt(standing, stations[foot]);
             (_foot, _point) = (foot, -1);
             if (Locked(standing)) { _s.Say("The curve of this wall is locked. Unlock it, or its layer, to move the foot."); return; }
-            _pull = new Pull { From = standing, Foot = foot, Start = pixel, At = at, Grab = OnLevel(view, pixel, at) ?? at, Share = Plan.Pull(stations, foot) };
+            _pull = new Pull { From = standing, Foot = foot, Start = pixel, At = at, Grab = OnLevel(view, pixel, at) ?? at, Share = Plan.Pull(stations, foot),
+                Earth = new Carry(_s.Ground, _s.Lines, standing) };
             return;
         }
         if (k < 0 && Selected is { Closed: false } wall)

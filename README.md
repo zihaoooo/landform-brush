@@ -22,7 +22,7 @@ Updates and removal are in the same window.
 **With the setup file**, for a computer where that does not work:
 
 1. Save your work and close Rhino.
-2. Download `LandformBrush-0.5.1-Setup.exe` from the [releases](https://github.com/zihaoooo/landform-brush/releases) and double-click it. The file is not signed, so Windows may show "Windows protected your PC": click
+2. Download `LandformBrush-0.5.2-Setup.exe` from the [releases](https://github.com/zihaoooo/landform-brush/releases) and double-click it. The file is not signed, so Windows may show "Windows protected your PC": click
    **More info**, then **Run anyway**.
 3. Click **Install**, then **Finish**. Rhino opens with a slope, ready to brush.
 
@@ -59,7 +59,7 @@ the wall itself: click it, and its two lines appear, the orange top and the teal
 
 | To | Do |
 |---|---|
-| Move the wall in plan | Drag a square on its foot. The wall keeps its elevations, and your curve in the document moves along when you finish |
+| Move the wall in plan | Drag a square on its foot. The wall keeps its elevations, the earth against it comes along, and your curve in the document moves along when you finish |
 | Raise or lower the top | Drag a round point on the top up or down, in Perspective. The earth behind follows |
 | Lean the wall back | Drag a point back from the foot, up to 20 ft. In the Top view every drag leans |
 | Add a point | Click the top of the selected wall between two points |
