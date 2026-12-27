@@ -7,6 +7,8 @@ Click a curve and it becomes a retaining wall or a platform that you can go on s
 
 ![A curved wall on the slope, with its top and foot lines, the live section and the line A to A′ where it is cut](docs/wall.jpg)
 
+**[See it move, and learn it in five short clips](https://zihaozhang.cc/tools/landform-brush/)**
+
 Free for students, teachers and firms, on paid projects too. By [Zihao Zhang](https://zihaozhang.cc), associate professor of landscape
 architecture at the City College of New York.
 
@@ -123,6 +125,10 @@ The source is available under the [MIT License with the Commons Clause](LICENSE)
 - Use it for free, for study, teaching and paid design work.
 - Change it and share your version for free, with the license and the credit kept.
 - Selling the plugin, or a product or service that is mostly this plugin, needs an agreement with Zihao Zhang.
+
+## Support
+
+If the brush saves you an afternoon, you can [buy me a coffee](https://ko-fi.com/zihaozhang).
 
 ## Contributing
 
