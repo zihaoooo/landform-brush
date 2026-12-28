@@ -16,17 +16,8 @@ architecture at the City College of New York.
 
 You need Rhino 8 for Windows.
 
-**From Rhino:** type `PackageManager`, search for `landform`, choose **landform-brush** and click **Install**. Then restart Rhino.
+Type `PackageManager`, search for `landform`, choose **landform-brush** and click **Install**. Then restart Rhino.
 Updates and removal are in the same window.
-
-**With the setup file**, for a computer where that does not work:
-
-1. Save your work and close Rhino.
-2. Download `LandformBrush-0.6.0-Setup.exe` from the [releases](https://github.com/zihaoooo/landform-brush/releases) and double-click it. The file is not signed, so Windows may show "Windows protected your PC": click
-   **More info**, then **Run anyway**.
-3. Click **Install**, then **Finish**. Rhino opens with a slope, ready to brush.
-
-It needs no administrator rights. A newer version installs over the old one. To remove it, use Windows **Settings > Apps**.
 
 **Mac:** the published package is for Windows until someone has tried the plugin on a Mac. To try it there, build a package with
 `--platform mac` in `build.ps1`, as [docs/development.md](docs/development.md) describes.
@@ -72,8 +63,9 @@ the wall itself: click it, and its two lines appear, the orange top and the teal
 |---|---|
 | Move the wall in plan | Drag a square on its foot. On a wall with straight sides the squares are its ends and corners. The wall keeps its elevations, the earth against it comes along, and your curve in the document moves along when you finish |
 | Raise or lower the top | Drag a round point on the top up or down, in Perspective. The earth behind follows |
+| Turn the top sharply or smoothly | Click a point on the top, then **Sharp** or **Smooth** in the bar. Until you choose, the top follows the foot: straight between its points over straight sides, sharp or rounded over a corner like the corner itself, and smooth over a curve |
 | Lean the wall back | Drag a point back from the foot, up to 20 ft. In the Top view every drag leans. In a tight bend the wall leans to about three quarters of the radius of the bend, and a note says so |
-| Add a point | Click the selected wall between two points: its orange top for a point that shapes the height, its teal foot for one that bends the wall in plan, or a corner on a straight side. A point shows under the pointer where it will go. Zoom in when the points stand close together. Where the two lines lie on each other, a click in the Top view goes to the foot, and in any other view to the top |
+| Add a point | Click the selected wall between two points: its orange top for a point that shapes the height, its teal foot for one that bends the wall in plan, or a corner on a straight side. The top gets a point over every corner, which goes where the corner goes. A point shows under the pointer where it will go. Zoom in when the points stand close together. Where the two lines lie on each other, a click in the Top view goes to the foot, and in any other view to the top. The same holds for two points on each other |
 | Let a point go | Click it, then **Let go** in the bar or Delete. It follows the earth again. A point you added is taken away. On the foot, the wall goes back to the line that its other points make |
 | Shape another line | Click it. Click empty ground or press Esc to select nothing |
 | Lift or tilt a platform in the Top view | Drag its points up the screen. **Level it** in the bar takes the tilt away |
@@ -117,7 +109,8 @@ is hidden when you finish, never changed; Rhino's `Show` brings it back.
 The ring shows the brush on the ground at its real size, with its width and the elevation under the pointer. The figure beside
 it is 5 ft 8 in tall.
 
-Finishing puts the ground mesh, the walls and the contour curves into the document on the `Landform` layers. Every fifth contour is heavier. Save the
+Finishing puts the ground mesh, the walls and the contour curves into the document on the `Landform` layers. Contours run across the faces of the walls
+too: on an upright wall they lie on each other in plan. Every fifth contour is heavier. Save the
 `.3dm` as usual, and run `LandformBrush` again to go on brushing the same ground. Outside the command, Rhino's own undo takes back
 everything since the command started as one step.
 

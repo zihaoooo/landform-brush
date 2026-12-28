@@ -1,6 +1,5 @@
-# Tests the core, builds the plugin and packs it into dist\*.yak. Add -Install to put it into Rhino 8 (close Rhino first), and
-# -Installer to make dist\*-Setup.exe for students, which needs Inno Setup 6.
-param([switch]$Install, [switch]$Installer, [switch]$SkipTests)
+# Tests the core, builds the plugin and packs it into dist\*.yak. Add -Install to put it into Rhino 8 (close Rhino first).
+param([switch]$Install, [switch]$SkipTests)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 $yak = Join-Path $env:ProgramFiles 'Rhino 8\System\Yak.exe'
@@ -21,13 +20,6 @@ Move-Item dist/package/*.yak dist
 Remove-Item dist/package -Recurse -Force
 $package = (Get-Item dist/*.yak).FullName
 Write-Host "Built $package"
-
-if ($Installer) {
-    $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
-    $version = ([xml](Get-Content Directory.Build.props)).Project.PropertyGroup.Version
-    Invoke-Step { & $iscc /Qp "/DVersion=$version" "/DPackage=$package" installer\setup.iss }
-    Write-Host "Built $((Get-Item dist/*-Setup.exe).FullName)"
-}
 
 if ($Install) {
     if (Get-Process Rhino -ErrorAction SilentlyContinue) { throw 'Rhino is running. Close it, then install.' }

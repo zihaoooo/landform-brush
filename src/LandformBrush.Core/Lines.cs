@@ -8,8 +8,10 @@ namespace LandformBrush.Core;
 /// <param name="S">Feet along the line.</param>
 /// <param name="Height">The elevation it was moved to, or null.</param>
 /// <param name="Lean">How far the top stands back from the foot, in feet.</param>
-/// <param name="Extra">Whether the user added it to the points every wall starts with.</param>
-public sealed record WallPoint(double S, double? Height = null, double Lean = 0, bool Extra = false)
+/// <param name="Extra">Whether the user added it to the points every wall starts with. Over a corner: whether it came with the corner and was not moved since.</param>
+/// <param name="Sharp">Whether the top turns sharply here or runs smoothly through. Null follows the foot: see <see cref="LandLine.IsSharp"/>.</param>
+/// <param name="Corner">Whether it stands over a corner of the foot, and goes where that corner goes.</param>
+public sealed record WallPoint(double S, double? Height = null, double Lean = 0, bool Extra = false, bool? Sharp = null, bool Corner = false)
 {
     public bool Moved => Height != null;
 }
@@ -39,6 +41,24 @@ public sealed record LandLine(string Id, Plan Plan)
     public bool Closed => Plan.Closed;
     public bool Shaped => !Closed && Side != 0 && Points.Any(p => p.Moved);
     public bool Leans => Shaped && Points.Any(p => p.Moved && p.Lean != 0);
+
+    /// <summary>
+    /// Whether the top turns sharply at a point. Unless it was chosen, the top follows the foot: straight between points over straight
+    /// sides, sharp over a sharp corner, rounded over a rounded one, and one smooth line over a curve.
+    /// </summary>
+    public bool IsSharp(WallPoint p) => Rounding(p, Corners?.Stations(Plan)) == 0;
+
+    /// <summary>The line with a point of its top made sharp or smooth.</summary>
+    public LandLine Sharpened(int point, bool sharp)
+    {
+        var points = Points.ToArray(); var follows = points[point] with { Sharp = null };
+        points[point] = IsSharp(follows) == sharp ? follows : follows with { Sharp = sharp };
+        return this with { Points = points };
+    }
+
+    // How many feet to either side of a point the top bends: 0 at a sharp one, not a number where it runs smoothly all the way to the next.
+    internal double Rounding(WallPoint p, (double S, double Half)[]? corners) =>
+        p.Sharp is { } chosen ? chosen ? 0 : double.NaN : corners == null ? double.NaN : p.Corner ? corners.MinBy(c => Math.Abs(c.S - p.S)).Half : 0;
 
     public double PlaneAt(double x, double y) { var c = Middle; return Level + RiseX * (x - c.X) + RiseY * (y - c.Y); }
     public (double X, double Y) Middle { get; } = Plan.Centroid;
@@ -93,11 +113,37 @@ public sealed class Lines
     }
 
     /// <summary>A line on the ground as it is. A closed one starts level, at the average height of the ground inside it.</summary>
-    public LandLine Make(string id, Plan plan)
+    public LandLine Make(string id, Plan plan, Corners? corners = null)
     {
-        if (plan.Closed) return new(id, plan) { Level = Inside(plan).Average(k => (double)_g.Z[k]) };
-        return new(id, plan) { Points = new[] { 0.08, 0.29, 0.5, 0.71, 0.92 }.Select(t => new WallPoint(t * plan.Length)).ToArray() };
+        if (plan.Closed) return new(id, plan) { Level = Inside(plan).Average(k => (double)_g.Z[k]), Corners = corners };
+        return new(id, plan) { Corners = corners, Points = Starts(plan, corners).ToArray() };
     }
+
+    // The points every top starts with. Over straight sides one stands at every corner, and others along the sides that have room.
+    static IEnumerable<WallPoint> Starts(Plan plan, Corners? corners)
+    {
+        if (corners is not { Points.Count: > 2 }) return new[] { 0.08, 0.29, 0.5, 0.71, 0.92 }.Select(t => new WallPoint(t * plan.Length));
+        var at = corners.Stations(plan); var points = new List<WallPoint>();
+        for (int k = 1; k < at.Length; k++)
+        {
+            double from = at[k - 1].S, side = at[k].S - from; bool first = k == 1, last = k == at.Length - 1, room = side > 0.2 * plan.Length;
+            var shares = side < 0.06 * plan.Length ? Array.Empty<double>() : first && room ? new[] { 0.16, 0.58 } : last && room ? new[] { 0.42, 0.84 } : new[] { 0.5 };
+            points.AddRange(shares.Select(t => new WallPoint(from + t * side)));
+            if (!last) points.Add(new(at[k].S, Corner: true));
+        }
+        return points;
+    }
+
+    /// <summary>A point for the top of a wall that keeps it as it stands there. Between points that follow the earth it follows the earth too.</summary>
+    public WallPoint Standing(LandLine line, double s)
+    {
+        if (line.Points.LastOrDefault(p => p.S < s)?.Moved != true && line.Points.FirstOrDefault(p => p.S > s)?.Moved != true) return new(s, Extra: true);
+        return new(s, Top(line, s).Z, line.Leans ? new Run(line, p => p.Lean, _ => 0).At(s) : 0, true);
+    }
+
+    /// <summary>Distances along a wall that show its lines truly: evenly spaced ones, its corners and its points.</summary>
+    public static double[] Marks(LandLine line, int n = 100) => Enumerable.Range(0, n + 1).Select(k => line.Plan.Length * k / n)
+        .Concat(line.Points.Select(p => p.S)).Concat(line.Corners?.Stations(line.Plan).Select(c => c.S) ?? Array.Empty<double>()).Select(s => Math.Clamp(s, 0, line.Plan.Length)).Distinct().Order().ToArray();
 
     /// <summary>The side that stands higher, or on even ground the side uphill: 1 left, -1 right.</summary>
     public int HighSide(LandLine line)
@@ -119,7 +165,7 @@ public sealed class Lines
     {
         int side = HighSide(line);
         var points = line.Points.ToArray();
-        points[point] = points[point] with { Height = height, Lean = height == null ? 0 : lean };
+        points[point] = points[point] with { Height = height, Lean = height == null ? 0 : lean, Extra = points[point].Extra && !points[point].Corner };
         var made = line with { Points = points, Side = points.Any(p => p.Moved) ? side : 0 };
         double stood = line.Points[point].Lean;     // a point never loses the lean it has, as when only its height changes
         if (!made.Leans || points[point].Lean <= stood || !Folds(made)) return made;
@@ -135,11 +181,10 @@ public sealed class Lines
         return made with { Points = points.ToArray() };
     }
 
-    /// <summary>The same wall on another curve. Its points keep their share of the length, and lean less where the new curve is too tight.</summary>
+    /// <summary>The same wall on another curve. Its points keep their share of the length, or of the side between two corners, and lean less where the new curve is too tight.</summary>
     public static LandLine Refit(LandLine line, Plan plan)
     {
-        double by = plan.Length / line.Plan.Length;
-        var made = line with { Plan = plan, Points = line.Points.Select(p => p with { S = p.S * by }).ToArray() };
+        var made = Core.Foot.Topped(line with { Plan = plan, Points = Core.Foot.Along(line, plan) });
         for (int k = 0; k < 40 && made.Leans && Folds(made); k++) made = made with { Points = made.Points.Select(p => p with { Lean = p.Lean * 0.85 }).ToArray() };
         return made;
     }
@@ -150,7 +195,7 @@ public sealed class Lines
 
     static bool Folds(LandLine line)
     {
-        var lean = Curve(line, p => p.Lean, _ => 0);
+        Func<double, double> lean = new Run(line, p => p.Lean, _ => 0).At;
         const int n = 400;
         (double X, double Y) a = default, b = default;
         var further = new (double X, double Y)[n + 1];
@@ -340,7 +385,7 @@ public sealed class Lines
         double left = Edge(line, 1, s), right = Edge(line, -1, s);
         int side = line.Side != 0 ? line.Side : left >= right ? 1 : -1;
         var (x, y) = line.Plan.At(s); var m = line.Plan.Normal(s);
-        double lean = line.Leans ? Curve(line, p => p.Lean, _ => 0)(s) * side : 0;
+        double lean = line.Leans ? new Run(line, p => p.Lean, _ => 0).At(s) * side : 0;
         return (x + lean * m.X, y + lean * m.Y, side > 0 ? left : right);
     }
 
@@ -365,45 +410,68 @@ public sealed class Lines
         public double Lean(double s) => Read(Leans, s, Length);
     }
 
-    // Between two moved points the top is one clean curve. Towards a free point and the open ends it eases into the earth.
+    // Between two moved points the top is one clean curve or a straight line. Towards a free point and the open ends it eases into the
+    // earth, evenly where it is straight.
     WallShape Shape(LandLine line)
     {
         double length = line.Plan.Length;
         double Earth(double s) => Edge(line, line.Side, s, soft: true);
-        var top = Curve(line, p => p.Height ?? Earth(p.S), Earth);
-        var hold = Curve(line, p => p.Moved ? 1 : 0, _ => 0);
-        var lean = Curve(line, p => p.Lean, _ => 0);
+        var top = new Run(line, p => p.Height ?? Earth(p.S), Earth);
+        var hold = new Run(line, p => p.Moved ? 1 : 0, _ => 0);
+        var over = new Run(line, p => p.Height - Earth(p.S) ?? 0, _ => 0);
+        var lean = new Run(line, p => p.Lean, _ => 0);
         var shape = new WallShape(new double[Fine], new double[Fine], new double[Fine], length);
         Parallel.For(0, Fine, k =>
         {
-            double s = length * k / (Fine - 1), w = Math.Clamp(hold(s), 0, 1), earth = Earth(s);
-            shape.Over[k] = w * (top(s) - earth); shape.Tops[k] = earth + shape.Over[k];
-            shape.Leans[k] = lean(s);
+            double s = length * k / (Fine - 1), w = Math.Clamp(hold.At(s), 0, 1), earth = Earth(s);
+            shape.Over[k] = w < 1 && over.Straight(s) ? over.At(s) : w * (top.At(s) - earth); shape.Tops[k] = earth + shape.Over[k];
+            shape.Leans[k] = lean.At(s);
         });
         return shape;
     }
 
-    // A smooth curve through a value at every point and at both ends, without overshooting between them.
-    static Func<double, double> Curve(LandLine line, Func<WallPoint, double> value, Func<double, double> end)
+    // A line through a value at every point and at both ends, without overshooting between them. Between two points that are not smooth it
+    // is straight, but for the feet that a rounded corner bends.
+    sealed class Run
     {
-        var points = line.Points.OrderBy(p => p.S).ToArray();
-        int n = points.Length + 2;
-        var x = new double[n]; var y = new double[n]; var m = new double[n];
-        x[^1] = line.Plan.Length; y[0] = end(0); y[^1] = end(x[^1]);
-        for (int k = 0; k < points.Length; k++) { x[k + 1] = points[k].S; y[k + 1] = value(points[k]); }
-        double Rise(int k) => (y[k + 1] - y[k]) / Math.Max(1e-6, x[k + 1] - x[k]);
-        for (int k = 1; k < n - 1; k++)
+        readonly int _n;
+        readonly double[] _x, _y, _m, _round;
+
+        public Run(LandLine line, Func<WallPoint, double> value, Func<double, double> end)
         {
-            double a = Rise(k - 1), b = Rise(k), ha = x[k] - x[k - 1], hb = x[k + 1] - x[k];
-            if (a * b > 0) { double u = 2 * hb + ha, v = hb + 2 * ha; m[k] = (u + v) / (u / a + v / b); }
+            var points = line.Points.OrderBy(p => p.S).ToArray(); var corners = line.Corners?.Stations(line.Plan);
+            _n = points.Length + 2;
+            (_x, _y, _m, _round) = (new double[_n], new double[_n], new double[_n], new double[_n]);
+            _x[^1] = line.Plan.Length; _y[0] = end(0); _y[^1] = end(_x[^1]);
+            for (int k = 0; k < points.Length; k++) (_x[k + 1], _y[k + 1], _round[k + 1]) = (points[k].S, value(points[k]), line.Rounding(points[k], corners));
+            _round[0] = points.Length == 0 || double.IsNaN(_round[1]) ? double.NaN : 0; _round[^1] = points.Length == 0 || double.IsNaN(_round[^2]) ? double.NaN : 0;
+            for (int k = 1; k < _n - 1; k++)
+            {
+                double a = Rise(k - 1), b = Rise(k), ha = _x[k] - _x[k - 1], hb = _x[k + 1] - _x[k];
+                if (a * b > 0) { double u = 2 * hb + ha, v = hb + 2 * ha; _m[k] = (u + v) / (u / a + v / b); }
+            }
         }
-        return s =>
+
+        double Rise(int k) => (_y[k + 1] - _y[k]) / Math.Max(1e-6, _x[k + 1] - _x[k]);
+        int Stretch(double s) { int k = 0; while (k < _n - 2 && s > _x[k + 1]) k++; return k; }
+        bool Straight(int k) => !double.IsNaN(_round[k]) && !double.IsNaN(_round[k + 1]);
+        public bool Straight(double s) => Straight(Stretch(s));
+
+        public double At(double s)
         {
-            int k = 0;
-            while (k < n - 2 && s > x[k + 1]) k++;
-            double h = Math.Max(1e-6, x[k + 1] - x[k]), t = Math.Clamp((s - x[k]) / h, 0, 1), r = 1 - t;
-            return r * r * ((1 + 2 * t) * y[k] + t * h * m[k]) + t * t * ((1 + 2 * r) * y[k + 1] - r * h * m[k + 1]);
-        };
+            int k = Stretch(s);
+            double h = Math.Max(1e-6, _x[k + 1] - _x[k]), d = Math.Clamp(s - _x[k], 0, h);
+            if (Straight(k))
+            {
+                double r0 = Math.Min(_round[k], h / 3), r1 = Math.Min(_round[k + 1], h / 3), m0 = _m[k], m1 = _m[k + 1], e = h - d;
+                double slope = (_y[k + 1] - _y[k] - (r0 * m0 + r1 * m1) / 2) / (h - (r0 + r1) / 2);
+                return d < r0 ? _y[k] + m0 * d + (slope - m0) * d * d / (2 * r0)
+                    : e < r1 ? _y[k + 1] - m1 * e - (slope - m1) * e * e / (2 * r1)
+                    : _y[k] + r0 * (m0 + slope) / 2 + slope * (d - r0);
+            }
+            double from = _round[k] == 0 ? Rise(k) : _m[k], to = _round[k + 1] == 0 ? Rise(k) : _m[k + 1], t = d / h, r = 1 - t;
+            return r * r * ((1 + 2 * t) * _y[k] + t * h * from) + t * t * ((1 + 2 * r) * _y[k + 1] - r * h * to);
+        }
     }
 
     /// <summary>Nodes near a line: how far, how far along, on which side (+ left, - right), fading to 0 past an open end.</summary>

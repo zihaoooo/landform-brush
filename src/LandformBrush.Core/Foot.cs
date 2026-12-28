@@ -13,8 +13,9 @@ public sealed record Corners(IReadOnlyList<(double X, double Y)> Points, double 
     /// <summary>One side, or one rounded corner when it has a middle.</summary>
     public readonly record struct Piece((double X, double Y) From, (double X, double Y)? Middle, (double X, double Y) To);
 
-    /// <summary>The sides and the arcs between them. Where a side is too short for the radius, the arcs at its ends share it.</summary>
-    public List<Piece> Pieces()
+    // The length and direction of every side, and at every corner the tangent of half its turn and how far from it its arc begins.
+    // Where a side is too short for the radius, the arcs at its ends share it.
+    (double[] Length, (double X, double Y)[] Way, double[] Half, double[] Cut) Measure()
     {
         int n = Points.Count, sides = Closed ? n : n - 1;
         (double X, double Y) P(int k) => Points[(k % n + n) % n];
@@ -41,6 +42,32 @@ public sealed record Corners(IReadOnlyList<(double X, double Y)> Points, double 
             cut[k] = Math.Min(cut[k], want[k] * length[k] / sum); cut[m] = Math.Min(cut[m], want[m] * length[k] / sum);
         }
         for (int k = 0; k < n; k++) if (half[k] < 1e-3 || cut[k] / half[k] < 0.05) cut[k] = 0;
+        return (length, way, half, cut);
+    }
+
+    /// <summary>How far along the line each corner stands, and how many feet of it are rounded to either side.</summary>
+    public (double S, double Half)[] Stations(Plan plan)
+    {
+        var (length, _, half, cut) = Measure();
+        var at = new (double S, double Half)[Points.Count]; double s = Closed ? -cut[0] : 0;
+        for (int k = 0; k < at.Length; k++)
+        {
+            double arc = cut[k] > 0 ? cut[k] / half[k] * Math.Atan(half[k]) : 0;
+            if (k > 0 || !Closed) s += arc;
+            at[k] = (Math.Max(0, s), arc);
+            s += arc;
+            if (k < length.Length) s += length[k] - cut[k] - cut[(k + 1) % at.Length];
+        }
+        double by = Closed || s <= 0 ? 1 : plan.Length / s;
+        return at.Select(a => (a.S * by, a.Half * by)).ToArray();
+    }
+
+    /// <summary>The sides and the arcs between them.</summary>
+    public List<Piece> Pieces()
+    {
+        int n = Points.Count, sides = Closed ? n : n - 1;
+        (double X, double Y) P(int k) => Points[(k % n + n) % n];
+        var (length, way, half, cut) = Measure();
         var made = new List<Piece>();
         for (int k = 0; k < sides; k++)
         {
@@ -96,6 +123,8 @@ public static class Foot
 {
     /// <summary>The closest that points are set, as a share of the length.</summary>
     const double Gap = 0.03;
+    /// <summary>A point on the top gives way to one over a corner that is nearer than this share of the length.</summary>
+    const double Close = 0.02;
     static readonly double[] Fixed = Lines.FootShares;
 
     /// <summary>A point to pull: where along the wall it stands, whether it can be taken away, and whether it was pulled.</summary>
@@ -105,7 +134,7 @@ public static class Foot
     public static Handle[] Handles(LandLine line)
     {
         if (line.Closed) return Array.Empty<Handle>();
-        if (line.Corners is { } c) return c.Points.Select((p, k) => new Handle(line.Plan.Nearest(p.X, p.Y).S, k > 0 && k < c.Points.Count - 1, false)).ToArray();
+        if (line.Corners is { } c) return c.Stations(line.Plan).Select((at, k) => new Handle(at.S, k > 0 && k < c.Points.Count - 1, false)).ToArray();
         var course = line.Course ?? line.Plan;
         return All(line).Select((f, k) =>
         {
@@ -139,14 +168,17 @@ public static class Foot
     }
 
     /// <summary>The wall with one more point, which leaves its shape as it is, and the place of that point among the <see cref="Handles"/>.</summary>
-    public static (LandLine Line, int Point) Add(LandLine line, double s)
+    /// <param name="top">What the top does over a new corner, from <see cref="Lines.Standing"/>.</param>
+    public static (LandLine Line, int Point) Add(LandLine line, double s, WallPoint? top = null)
     {
         var p = line.Plan.At(s);
         if (line.Corners is { } c)
         {
             var (_, side, at) = OnSide(c, p);
             var points = c.Points.ToList(); points.Insert(side + 1, at);
-            return (line with { Corners = c with { Points = points } }, side + 1);
+            var over = (top ?? Between(line.Points, s)) with { S = s, Extra = true, Corner = true };
+            var tops = line.Points.Where(q => q.Corner || Math.Abs(q.S - s) > Close * line.Plan.Length).Append(over).OrderBy(q => q.S).ToArray();
+            return (line with { Corners = c with { Points = points }, Points = tops }, side + 1);
         }
         var course = line.Course ?? line.Plan; double u = s / line.Plan.Length;
         if (line.Course != null)
@@ -163,7 +195,17 @@ public static class Foot
     /// <summary>The wall without a point it can do without, or with one of the others back where it was before any pull.</summary>
     public static LandLine Remove(LandLine line, int point)
     {
-        if (line.Corners is { } c) return line with { Corners = c with { Points = c.Points.Where((_, k) => k != point).ToArray() } };
+        if (line.Corners is { } c)
+        {
+            // The point over the corner goes with it, unless it was moved on its own.
+            var tops = line.Points.ToList(); int at = tops.IndexOf(tops.Where(p => p.Corner).ElementAtOrDefault(point - 1)!);
+            if (at >= 0)
+            {
+                var over = tops[at]; tops.RemoveAt(at);
+                if (over.Moved && !over.Extra) tops.Insert(at, over with { Corner = false, Extra = true, Sharp = line.IsSharp(over) ? null : false });
+            }
+            return line with { Corners = c with { Points = c.Points.Where((_, k) => k != point).ToArray() }, Points = tops };
+        }
         var all = All(line);
         if (all[point].Extra) all.RemoveAt(point); else all[point] = new(all[point].At);
         return With(line, all);
@@ -179,7 +221,49 @@ public static class Foot
             return Math.Abs(q.X - p.X - dx) + Math.Abs(q.Y - p.Y - dy) < 0.02;
         });
         var corners = moved && line.Corners is { } c ? c with { Points = c.Points.Select(p => (p.X + dx, p.Y + dy)).ToArray() } : null;
-        return line with { Course = null, Corners = corners, Feet = line.Corners != null ? Array.Empty<FootPoint>() : Handles(line).Where(h => h.Extra).Select(h => new FootPoint(h.S / line.Plan.Length, Extra: true)).ToArray() };
+        // Without its corners the top would turn smooth, so it keeps what it has.
+        var tops = line.Corners == null || corners != null ? line.Points : line.Points.Select(p => p with { Corner = false, Sharp = line.IsSharp(p) ? true : null }).ToArray();
+        return line with { Course = null, Corners = corners, Points = tops, Feet = line.Corners != null ? Array.Empty<FootPoint>() : Handles(line).Where(h => h.Extra).Select(h => new FootPoint(h.S / line.Plan.Length, Extra: true)).ToArray() };
+    }
+
+    /// <summary>The points of the top on another plan. Those over corners go where the corners stand now, and the others keep their place between them.</summary>
+    internal static WallPoint[] Along(LandLine line, Plan plan)
+    {
+        double was = line.Plan.Length, now = plan.Length;
+        var from = new List<double> { 0 }; var to = new List<double> { 0 };
+        if (line.Corners is { Closed: false } c && line.Points.Count(p => p.Corner) == c.Points.Count - 2)
+        {
+            from.AddRange(line.Points.Where(p => p.Corner).Select(p => p.S).Order()); to.AddRange(c.Stations(plan).Skip(1).SkipLast(1).Select(a => a.S));
+        }
+        from.Add(was); to.Add(now);
+        return line.Points.Select(p =>
+        {
+            int k = 0; while (k < from.Count - 2 && p.S > from[k + 1]) k++;
+            return p with { S = to[k] + (p.S - from[k]) * (to[k + 1] - to[k]) / Math.Max(1e-9, from[k + 1] - from[k]) };
+        }).ToArray();
+    }
+
+    /// <summary>The wall with a point of its top over every corner, as every wall with straight sides has. Lines saved before that have none.</summary>
+    public static LandLine Topped(LandLine line)
+    {
+        if (line.Corners is not { Closed: false } c || line.Points.Count(p => p.Corner) == c.Points.Count - 2) return line;
+        var tops = line.Points.Select(p => p with { Corner = false }).ToList();
+        foreach (var (s, _) in c.Stations(line.Plan).Skip(1).SkipLast(1))
+        {
+            var over = Between(tops, s) with { Extra = true, Corner = true };
+            tops.RemoveAll(p => !p.Corner && Math.Abs(p.S - s) < Close * line.Plan.Length);
+            tops.Add(over);
+        }
+        return line with { Points = tops.OrderBy(p => p.S).ToArray() };
+    }
+
+    // What the top does at a place between its points when it runs straight from one to the next.
+    static WallPoint Between(IEnumerable<WallPoint> points, double s)
+    {
+        var a = points.Where(p => p.S <= s).MaxBy(p => p.S); var b = points.Where(p => p.S >= s).MinBy(p => p.S);
+        if (a?.Height is not { } low || b?.Height is not { } high) return new(s);
+        double t = b.S > a.S ? (s - a.S) / (b.S - a.S) : 0;
+        return new(s, low + t * (high - low), a.Lean + t * (b.Lean - a.Lean));
     }
 
     /// <summary>The curve that the points of a wall make.</summary>

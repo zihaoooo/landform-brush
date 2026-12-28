@@ -17,7 +17,8 @@ sealed class LineTool
 {
     public static readonly Color Free = Color.FromArgb(24, 110, 190);
     public static readonly Color Teal = Color.FromArgb(0, 128, 138);
-    static readonly Color Hot = Color.FromArgb(232, 120, 20), Pin = Color.FromArgb(196, 60, 30), Bad = Color.FromArgb(206, 32, 32), Set = Color.FromArgb(150, 62, 44, 28);
+    public static readonly Color Hot = Color.FromArgb(232, 120, 20);
+    static readonly Color Pin = Color.FromArgb(196, 60, 30), Bad = Color.FromArgb(206, 32, 32), Set = Color.FromArgb(150, 62, 44, 28);
     const double MostLean = 20;
 
     const double MostRound = 60;
@@ -329,7 +330,7 @@ sealed class LineTool
 
     Point3d FootAt(LandLine l, double s) => World(_s.Lines.Foot(l, s));
     Point3d[] FootPoints(LandLine l) => l.Closed ? Array.Empty<Point3d>() : Core.Foot.Handles(l).Select(h => FootAt(l, h.S)).ToArray();
-    Point3d[] FootLine(LandLine l, int n = 100) => Enumerable.Range(0, n + 1).Select(k => FootAt(l, l.Plan.Length * k / n)).ToArray();
+    Point3d[] FootLine(LandLine l) => Lines.Marks(l).Select(s => FootAt(l, s)).ToArray();
 
     // Where the pointer is on a level plane through a point.
     Point3d? OnLevel(RhinoViewport view, System.Drawing.Point pixel, Point3d through)
@@ -420,7 +421,7 @@ sealed class LineTool
     {
         if (_s.Lines.Problem(plan) is { } why) { _s.Say(why); _refused = id; return false; }
         var before = _s.Lines.All;
-        _s.Show(before.Append(_s.Lines.Make(id, plan) with { Corners = corners }).ToList());
+        _s.Show(before.Append(_s.Lines.Make(id, plan, corners)).ToList());
         _s.Record(before);
         SelectedId = id; _point = _foot = -1;
         if (Selected is { } made) _s.Lines.Prepare(made);
@@ -444,7 +445,8 @@ sealed class LineTool
 
     static double Apart(System.Drawing.Point p, Point2d q) => Math.Sqrt((p.X - q.X) * (p.X - q.X) + (p.Y - q.Y) * (p.Y - q.Y));
 
-    static (double Distance, double Share) Nearest(RhinoViewport view, System.Drawing.Point p, IReadOnlyList<Point3d> line)
+    // How near a line passes, and where on it: 2.5 is halfway between its third and fourth points.
+    static (double Distance, double At) Nearest(RhinoViewport view, System.Drawing.Point p, IReadOnlyList<Point3d> line)
     {
         double best = double.MaxValue, at = 0;
         var a = view.WorldToClient(line[0]);
@@ -453,13 +455,13 @@ sealed class LineTool
             var b = view.WorldToClient(line[k]);
             double dx = b.X - a.X, dy = b.Y - a.Y, t = Math.Clamp(((p.X - a.X) * dx + (p.Y - a.Y) * dy) / (dx * dx + dy * dy + 1e-9), 0, 1);
             double d = Apart(p, new(a.X + t * dx, a.Y + t * dy));
-            if (d < best) { best = d; at = (k - 1 + t) / (line.Count - 1); }
+            if (d < best) { best = d; at = k - 1 + t; }
             a = b;
         }
         return (best, at);
     }
 
-    Point3d[] TopLine(LandLine l, int n = 100) => Enumerable.Range(0, n + 1).Select(k => World(_s.Lines.Top(l, l.Plan.Length * k / n))).ToArray();
+    Point3d[] TopLine(LandLine l) => Lines.Marks(l).Select(s => World(_s.Lines.Top(l, s))).ToArray();
 
     int PointAt(RhinoViewport view, System.Drawing.Point p)
     {
@@ -467,7 +469,17 @@ sealed class LineTool
         return Closest(view, p, Points(l));
     }
 
-    // The points on the top come first where both lie close together, as they do from above.
+    // The point under the pointer, on the top or on the foot. Where two lie on each other, a view from above means the foot, which moves
+    // in plan, and any other view the top, which rises.
+    (int Top, int Foot) Pick(RhinoViewport view, System.Drawing.Point p)
+    {
+        int top = PointAt(view, p), foot = FootAt(view, p);
+        if (top < 0 || foot < 0 || Selected is not { } l) return (top, foot);
+        var a = view.WorldToClient(Points(l)[top]); var b = view.WorldToClient(FootPoints(l)[foot]);
+        bool under = a.DistanceTo(b) < 3 * _s.Dpi ? FromAbove(view) : Apart(p, b) < Apart(p, a);
+        return under ? (-1, foot) : (top, -1);
+    }
+
     int FootAt(RhinoViewport view, System.Drawing.Point p) => Selected is { Closed: false } l ? Closest(view, p, FootPoints(l)) : -1;
 
     int Closest(RhinoViewport view, System.Drawing.Point p, Point3d[] at)
@@ -509,13 +521,12 @@ sealed class LineTool
     {
         _refused = null; _start = null; _add = null;
         if (_sketch is { } drawn) { drawn.Down = pixel; Aim(view, pixel, drawn); Put(drawn); return; }
-        int k = PointAt(view, pixel);
-        int foot = k < 0 ? FootAt(view, pixel) : -1;
+        var (k, foot) = Pick(view, pixel);
         var add = k < 0 && foot < 0 && Selected is { Closed: false } open ? AddAt(view, pixel, open) : null;
         if (add is { Foot: true } on && Selected is { } stood && !Locked(stood))
         {
             var before = _s.Lines.All;
-            (var made, foot) = Core.Foot.Add(stood, on.S);
+            (var made, foot) = Core.Foot.Add(stood, on.S, _s.Lines.Standing(stood, on.S));
             _s.Show(Replace(made));
             _s.Record(before);
         }
@@ -534,11 +545,7 @@ sealed class LineTool
             if (add is { S: var s })
             {
                 var before = _s.Lines.All;
-                // It keeps the wall as it stands there. Between points that follow the earth it follows the earth too.
-                var top = _s.Lines.Top(wall, s); var under = _s.Lines.Foot(wall, s);
-                bool stands = wall.Points.LastOrDefault(p => p.S < s)?.Moved == true || wall.Points.FirstOrDefault(p => p.S > s)?.Moved == true;
-                var added = stands ? new WallPoint(s, top.Z, Math.Sqrt((top.X - under.X) * (top.X - under.X) + (top.Y - under.Y) * (top.Y - under.Y)), true) : new WallPoint(s, Extra: true);
-                var points = wall.Points.Append(added).OrderBy(p => p.S).ToArray();
+                var points = wall.Points.Append(_s.Lines.Standing(wall, s)).OrderBy(p => p.S).ToArray();
                 _s.Show(Replace(wall with { Points = points }));
                 _s.Record(before);
                 k = Array.FindIndex(points, p => p.S == s);
@@ -552,7 +559,7 @@ sealed class LineTool
             else
             {
                 var m = l.Plan.Normal(l.Points[k].S); int side = _s.Lines.HighSide(l);
-                back = new Vector3d(m.X * side, m.Y * side, 0); back.Unitize();
+                back = new Vector3d(m.X * side, m.Y * side, 0);         // longer over a corner, where the top goes further than its two sides
                 height = _s.Lines.Top(l, l.Points[k].S).Z; lean = l.Points[k].Lean;
             }
             _drag = new Drag { From = l, Point = k, Start = pixel, Before = _s.Lines.All, At = Points(l)[k], Back = back, Height = height, Lean = lean };
@@ -578,8 +585,9 @@ sealed class LineTool
     {
         var top = Nearest(view, pixel, TopLine(wall)); var under = Nearest(view, pixel, FootLine(wall));
         bool foot = Math.Abs(top.Distance - under.Distance) < 3 * _s.Dpi ? FromAbove(view) : under.Distance < top.Distance;
-        var (d, share) = foot ? under : top;
-        double s = share * wall.Plan.Length;
+        var (d, at) = foot ? under : top;
+        var marks = Lines.Marks(wall); int k = Math.Min((int)at, marks.Length - 2);
+        double s = marks[k] + (at - k) * (marks[k + 1] - marks[k]), share = s / wall.Plan.Length;
         return d < 8 * _s.Dpi && share > 0.02 && share < 0.98 && (!foot || Core.Foot.Fits(wall, s)) ? (s, foot) : null;
     }
 
@@ -593,8 +601,7 @@ sealed class LineTool
         if (_sketch is { } k) { Aim(view, pixel, k); return; }
         if (_drag is not { } d)
         {
-            _hoverPoint = PointAt(view, pixel);
-            _hoverFoot = _hoverPoint >= 0 ? -1 : FootAt(view, pixel);
+            (_hoverPoint, _hoverFoot) = Pick(view, pixel);
             _hover = _hoverPoint >= 0 || _hoverFoot >= 0 ? null : Under(view, pixel);
             if (_hoverPoint < 0 && _hoverFoot < 0 && Selected is { Closed: false } wall) _add = AddAt(view, pixel, wall);
             if (Selected == null && _hover == null && Spot(view, pixel) is { } at) _start = OnGround(at.X, at.Y);
@@ -674,7 +681,20 @@ sealed class LineTool
     public bool OnFoot => ActiveFoot != null;
 
     /// <summary>The active point of a wall, when there is something to let go or take away.</summary>
-    public WallPoint? Loose => ActiveFoot is { } f ? f.Extra || f.Pulled ? new WallPoint(f.S, Extra: f.Extra) : null : Selected is { Closed: false } l && _point >= 0 && _point < l.Points.Count && (l.Points[_point].Moved || l.Points[_point].Extra) ? l.Points[_point] : null;
+    public WallPoint? Loose => ActiveFoot is { } f ? f.Extra || f.Pulled ? new WallPoint(f.S, Extra: f.Extra) : null : Selected is { Closed: false } l && _point >= 0 && _point < l.Points.Count && l.Points[_point] is var p && (p.Moved || p.Extra && !p.Corner) ? p with { Extra = p.Extra && !p.Corner } : null;
+
+    /// <summary>Whether the top turns sharply at its active point, or null when none is active.</summary>
+    public bool? Sharp => Selected is { Closed: false } l && _foot < 0 && _point >= 0 && _point < l.Points.Count ? l.IsSharp(l.Points[_point]) : null;
+
+    /// <summary>Makes the top turn sharply at its active point, or run smoothly through it.</summary>
+    public void SetSharp(bool sharp)
+    {
+        if (Dragging || Sharp is not { } now || now == sharp || Selected is not { } l) return;
+        var before = _s.Lines.All;
+        _s.Show(Replace(Lines.Refit(l.Sharpened(_point, sharp), l.Plan)));        // which leans it less where the new shape would fold
+        _s.Record(before);
+        Refresh();
+    }
 
     /// <summary>Takes the selected line out of the ground, whatever point is active.</summary>
     public void Remove() { if (Dragging) return; _point = _foot = -1; Delete(); }
@@ -704,8 +724,8 @@ sealed class LineTool
         if (!l.Closed && _point >= 0 && _point < l.Points.Count)
         {
             var p = l.Points[_point];
-            if (p.Moved && !p.Extra) _s.Show(Replace(_s.Lines.Move(l, _point, null, 0)));
-            else if (p.Extra) { _s.Show(Replace(l with { Points = l.Points.Where((_, k) => k != _point).ToArray() })); _point = -1; }
+            if (p.Moved && (!p.Extra || p.Corner)) _s.Show(Replace(_s.Lines.Move(l, _point, null, 0)));
+            else if (p.Extra && !p.Corner) { _s.Show(Replace(l with { Points = l.Points.Where((_, k) => k != _point).ToArray() })); _point = -1; }
             else _point = -1;
         }
         else { _s.Show(before.Where(o => o.Id != l.Id).ToList()); Deselect(); }

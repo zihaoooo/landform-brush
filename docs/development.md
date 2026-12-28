@@ -5,10 +5,10 @@ How Landform Brush is built, how it works, how fast it is and what has been test
 ## Build
 
 **From the source**, on Windows with Rhino 8 and the .NET 10 SDK. This runs the tests and builds the package into `dist\`; `-Install` puts it
-into Rhino, and `-Installer` makes the setup file, which needs Inno Setup 6:
+into Rhino:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\build.ps1 -Install -Installer
+powershell -ExecutionPolicy Bypass -File .\build.ps1 -Install
 ```
 
 ## Source
@@ -18,7 +18,6 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1 -Install -Installer
 | `src/LandformBrush.Core` | Ground, brushes, edges, contours and undo, free of Rhino types |
 | `src/LandformBrush.Rhino` | The plugin: command, bar, display and storage in the document |
 | `icon` | The icon: a contour model cut by a flowing wall, in the colors of a wall's top and foot. `icon.svg` is the source |
-| `installer` | The Windows installer, an Inno Setup script that calls Rhino's package tool |
 | `tests/LandformBrush.Core.Tests` | Tests of the core: `dotnet test tests/LandformBrush.Core.Tests` |
 
 ## How the edge works
@@ -103,6 +102,8 @@ Tried in Rhino 8.38 for Windows with real mouse and keyboard input:
   hairpins with a radius of 4 and 12 ft, which stops at three quarters of the radius with its note and leaves no hole in the ground. Known
   gap, measured in the core library: when one arm of a narrow hairpin leans strongly across the other, near its open end, some of the ground
   between and past the arms still overlaps. At worst it was 44 sq ft, with a lean of 18 ft across a gap of 24.
+- Version 0.6, by the same script: the point over a corner raised in Perspective, made smooth and sharp, with undo; a corner of the foot pulled in the
+  Top view on a flat and on a raised wall; contours across upright and leaning walls, on screen, in the document and after reopening.
 - Gentler and flat slopes, every Detail level before the first stroke, and a change of Detail after one.
 - An existing mesh, a trimmed surface with a curved outline, 2 ft contour curves, and a mesh at survey coordinates near
   900,000 ft, each brushed, and all but the plain mesh saved, reopened and brushed on. Rhino's undo brings the original back.
@@ -115,8 +116,6 @@ Untested:
 
 - A real survey with gaps, stray curves and noise. One studio site model has been read and brushed.
 - Orbiting and zooming by drag while the command runs, and Esc in the middle of a drag.
-- The installer on another computer, and past the Windows warning. On the development machine it was run from a folder with spaces and
-  Chinese characters: first install, install over the same version, refusal while Rhino is open, removal, and opening Rhino at the end.
 - Opening a ground saved by a version before 0.4.
 - Rhino 9, Rhino for Mac, and Rhino 8 versions older than 8.38.
 - A student laptop, a pen, a high-resolution screen, and other plugins running at the same time.
@@ -124,7 +123,7 @@ Untested:
 ## Release
 
 1. Raise the version in `Directory.Build.props` and `manifest.yml`. A published version can never be replaced, only hidden with `Yak.exe yank`.
-2. Run `build.ps1 -Install -Installer` and try the plugin in Rhino.
+2. Run `build.ps1 -Install` and try the plugin in Rhino.
 3. Publish, signed in with the Rhino account that owns the package (`Yak.exe login`):
 
 ```powershell

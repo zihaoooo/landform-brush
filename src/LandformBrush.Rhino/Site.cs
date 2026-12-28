@@ -61,7 +61,7 @@ static class Site
                 case SubD d: Add(d.ToBrep(SubDToBrepOptions.Default)); break;
                 case Brep b: Add(b); break;
                 case Surface f: Add(f.ToBrep()); break;
-                case Curve c: curves.Add(c); break;
+                case Curve c: if (!GroundStore.IsOnFace(o)) curves.Add(c); break;
             }
         bool contours = meshes.Count == 0 && curves.Count > 0;
         if (contours)

@@ -275,6 +275,98 @@ public class LineTests
         Assert.Equal(800 - (4 - Math.PI) * 100, box.Plan().Area, 1.0);
     }
 
+    static LandLine Vee(Lines l, double radius = 0)
+    {
+        var c = new Corners(new[] { (170.0, 130.0), (110, 100), (180, 90) }, radius, false);
+        var line = l.Make("v", c.Plan(), c); l.Set(new[] { line });
+        return line;
+    }
+
+    [Fact]
+    public void The_top_of_a_wall_with_straight_sides_has_a_point_at_every_corner_and_runs_straight_between_points()
+    {
+        var (_, l) = Site();
+        var line = Vee(l);
+        Assert.Equal(5, line.Points.Count);
+        Assert.Equal(Math.Sqrt(4500), Assert.Single(line.Points, p => p.Corner).S, 6);
+        for (int k = 0; k < 5; k++) line = Put(l, l.Move(line, k, 40 + 6 * Math.Min(k, 4 - k), 0));
+        for (int k = 0; k < 4; k++)
+        {
+            var (a, b) = (line.Points[k], line.Points[k + 1]);
+            foreach (double t in new[] { 0.1, 0.35, 0.6, 0.9 }) Assert.Equal(a.Height!.Value + t * (b.Height!.Value - a.Height.Value), l.Top(line, a.S + t * (b.S - a.S)).Z, 0.05);
+        }
+        // Sharp all along is one choice, and any point can have the other.
+        double peak = line.Points[2].S;
+        var smooth = Put(l, line.Sharpened(2, false));
+        Assert.False(smooth.IsSharp(smooth.Points[2])); Assert.True(l.Top(smooth, peak + 3).Z > l.Top(smooth, peak).Z - 0.3);
+        smooth = LinesText.Read(LinesText.Write(new[] { smooth }))[0];
+        Assert.Equal(false, smooth.Points[2].Sharp); Assert.True(smooth.Points[2].Corner);
+        Assert.Null(smooth.Sharpened(2, true).Points[2].Sharp);
+        var wave = Shaped(Site().L); Assert.False(wave.IsSharp(wave.Points[1])); Assert.True(wave.Sharpened(1, true).IsSharp(wave.Sharpened(1, true).Points[1]));
+    }
+
+    [Fact]
+    public void A_single_raised_corner_comes_down_in_a_straight_line_over_even_ground()
+    {
+        var (_, l) = Site();
+        var line = Vee(l);
+        var corner = line.Points[2]; double earth = l.Top(line, corner.S).Z;
+        line = Put(l, l.Move(line, 2, earth + 10, 0));
+        double end = line.Points[3].S;
+        foreach (double t in new[] { 0.2, 0.5, 0.8 })
+        {
+            double s = corner.S + t * (end - corner.S);
+            Assert.Equal(10 * (1 - t), l.Top(line, s).Z - l.Foot(line, s).Z, 0.1);
+        }
+    }
+
+    [Fact]
+    public void Points_over_corners_stay_there_when_the_foot_changes()
+    {
+        var (_, l) = Site();
+        var line = Vee(l);
+        for (int k = 0; k < 5; k++) line = Put(l, l.Move(line, k, 50 + 4 * Math.Min(k, 4 - k), 0));
+        void Over(LandLine w) => Assert.Equal(w.Corners!.Stations(w.Plan).Skip(1).SkipLast(1).Select(c => Math.Round(c.S, 6)), w.Points.Where(p => p.Corner).Select(p => Math.Round(p.S, 6)));
+        var pulled = Bent(Foot.Pull(line, 1, -10, 8)); Over(pulled);
+        Assert.Equal(line.Points.Select(p => p.Height), pulled.Points.Select(p => p.Height));
+        Assert.Equal(line.Points[1].S / line.Points[2].S, pulled.Points[1].S / pulled.Points[2].S, 6);
+        var round = Bent(line with { Corners = line.Corners! with { Radius = 15 } }); Over(round);
+        Assert.False(round.IsSharp(round.Points[2])); Assert.True(round.IsSharp(round.Points[1]));
+        Put(l, round); Assert.Equal(58, l.Top(round, round.Points[2].S).Z, 0.05);
+        // A corner on a side brings a point for the top, and takes it along when it goes.
+        Put(l, line);
+        double at = line.Points[2].S + 25;
+        var (more, m) = Foot.Add(line, at, l.Standing(line, at)); more = Put(l, Bent(more)); Over(more);
+        foreach (double s in new[] { 10.0, 40, 70, 90, 100, 120 }) Assert.Equal(l.Top(Put(l, line), s).Z, l.Top(Put(l, more), s).Z, 0.05);
+        var back = Bent(Foot.Remove(Bent(Foot.Pull(more, m, 6, -5)), m)); Over(back);
+        Assert.Equal(5, back.Points.Count);
+        Assert.True(Off(back.Plan, line.Plan) < 1e-6);
+        // Taking a corner away keeps a top that only its point makes.
+        var flat = Bent(Foot.Remove(line, 1)); Assert.Contains(flat.Points, p => p.Height == 58 && p.Extra && !p.Corner);
+        // Lines saved before the top had such points get them.
+        var old = line with { Points = line.Points.Where(p => !p.Corner).ToArray() };
+        Over(LinesText.Read(LinesText.Write(new[] { old }))[0]);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(5)]
+    public void Contours_cross_the_face_of_a_wall_and_join_those_on_the_ground(double lean)
+    {
+        var (g, l) = Site();
+        var line = Shaped(l, lean);
+        var ground = Contours.Extract(g, new(0, 0, g.Nx - 1, g.Ny - 1)); var face = Contours.OnFaces(g, l.FacesOf(line));
+        Assert.NotEmpty(face);
+        foreach (var c in face)
+        {
+            Assert.All(c.Points, p => Assert.Equal(c.Level * g.Interval, p.Z, 1e-3));
+            foreach (var end in new[] { c.Points[0], c.Points[^1] })
+                Assert.Contains(ground, o => o.Level == c.Level && (Near(o.Points[0], end) || Near(o.Points[^1], end)));
+            if (lean == 0) Assert.All(c.Points, p => Assert.True(line.Plan.Nearest(p.X, p.Y).Distance < 0.05));
+        }
+        static bool Near(Vec3 a, Vec3 b) => Math.Abs(a.X - b.X) + Math.Abs(a.Y - b.Y) < 0.02;
+    }
+
     [Fact]
     public void A_wall_keeps_its_top_when_its_foot_is_pulled_and_its_undo_brings_both_back()
     {

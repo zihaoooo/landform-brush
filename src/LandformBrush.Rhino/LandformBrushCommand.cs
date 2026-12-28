@@ -239,6 +239,8 @@ public sealed class LandformBrushCommand : Command
                     break;
                 case BarAction.Curve: _s.LineTool.Straight = false; break;
                 case BarAction.Straight: _s.LineTool.Straight = true; break;
+                case BarAction.TopSmooth: _s.LineTool.SetSharp(false); break;
+                case BarAction.TopSharp: _s.LineTool.SetSharp(true); break;
                 case BarAction.Corner: _bar.Slide(Bar, _box, e.WindowPoint.X); break;
                 case BarAction.LetGo: _s.LineTool.Delete(); break;
                 case BarAction.MakeLevel: _s.LineTool.MakeLevel(); break;

@@ -6,7 +6,7 @@ using Ink = Eto.Drawing.Color;
 
 namespace LandformBrush.RhinoPlugin;
 
-enum BarAction { None, Panel, Raise, Level, Smooth, Line, Size, Strength, Feather, Curve, Straight, Corner, LetGo, MakeLevel, Remove, Undo, Redo, Done, Gentler, Slope, Steeper, Detail, Existing }
+enum BarAction { None, Panel, Raise, Level, Smooth, Line, Size, Strength, Feather, Curve, Straight, Corner, TopSmooth, TopSharp, LetGo, MakeLevel, Remove, Undo, Redo, Done, Gentler, Slope, Steeper, Detail, Existing }
 
 /// <summary>
 /// What the brush shows: the ring, the figure for scale, a label beside it, a section, and a bar at the top of the active view. With
@@ -68,7 +68,8 @@ sealed class BrushBar : IDisposable
                 Before(BarAction.Remove, 62);
                 if (_s.LineTool.Loose is { } p) Before(BarAction.LetGo, p.Extra ? 78 : 54);
                 if (l.Closed && (l.RiseX != 0 || l.RiseY != 0)) Before(BarAction.MakeLevel, 54);
-                if (l.Corners != null && !compact) Before(BarAction.Corner, 92);
+                if (_s.LineTool.Sharp != null) { Before(BarAction.TopSharp, 46); at += 3; Before(BarAction.TopSmooth, 54); }
+                else if (l.Corners != null && !compact) Before(BarAction.Corner, 92);
             }
             else
             {
@@ -138,7 +139,7 @@ sealed class BrushBar : IDisposable
         bool drawing = _s.LineTool.Drawing, undo = drawing || _s.History.CanUndo, redo = !drawing && _s.History.CanRedo;
         var info = _s.Lining ? _s.LineTool.Info : default;
         bool extra = _s.LineTool.Loose?.Extra == true;
-        string key = $"{Picked}|{BrushColor.ToArgb()}|{Hover}|{_s.Size}|{_s.Strength}|{_s.Feather}|{undo}|{redo}|{info}|{extra}|{_s.LineTool.Straight}|{_s.LineTool.Radius}|{string.Join(',', a.Items)}";
+        string key = $"{Picked}|{BrushColor.ToArgb()}|{Hover}|{_s.Size}|{_s.Strength}|{_s.Feather}|{undo}|{redo}|{info}|{extra}|{_s.LineTool.Straight}|{_s.LineTool.Sharp}|{_s.LineTool.Radius}|{string.Join(',', a.Items)}";
         _bar.Draw(e.Display, key, (a.X - Margin) * a.Unit, (Top - Margin) * a.Unit, a.Width + 2 * Margin, Height + 2 * Margin + 4, a.Unit, g =>
         {
             Paint.Sheet(g, a.Width, Height);
@@ -166,11 +167,12 @@ sealed class BrushBar : IDisposable
                         if (at - from > 4) g.FillPath(Ink(BrushColor), Eto.Drawing.GraphicsPath.GetRoundRect(new(from, y - 2, at - from, 4), 2));
                         g.FillEllipse(Ink(BrushColor), at - 6.5f, y - 6.5f, 13, 13); g.FillEllipse(Eto.Drawing.Colors.White, at - 4, y - 4, 8, 8);
                         break;
-                    case BarAction.Curve or BarAction.Straight:
-                        bool chosen = _s.LineTool.Straight == (i.Action == BarAction.Straight);
-                        if (chosen) g.FillPath(Ink(LineTool.Teal), Eto.Drawing.GraphicsPath.GetRoundRect(new(x, mid - 13, i.Width, 26), 6));
+                    case BarAction.Curve or BarAction.Straight or BarAction.TopSmooth or BarAction.TopSharp:
+                        bool top = i.Action is BarAction.TopSmooth or BarAction.TopSharp;
+                        bool chosen = top ? _s.LineTool.Sharp == (i.Action == BarAction.TopSharp) : _s.LineTool.Straight == (i.Action == BarAction.Straight);
+                        if (chosen) g.FillPath(Ink(top ? LineTool.Hot : LineTool.Teal), Eto.Drawing.GraphicsPath.GetRoundRect(new(x, mid - 13, i.Width, 26), 6));
                         else if (over) g.FillPath(Paint.Hover, Eto.Drawing.GraphicsPath.GetRoundRect(new(x, mid - 13, i.Width, 26), 6));
-                        Paint.Text(g, i.Action.ToString(), Paint.Type(11.5f), chosen ? Eto.Drawing.Colors.White : Paint.Ink, c, mid, 0.5f);
+                        Paint.Text(g, i.Action switch { BarAction.TopSmooth => "Smooth", BarAction.TopSharp => "Sharp", var a => a.ToString() }, Paint.Type(11.5f), chosen ? Eto.Drawing.Colors.White : Paint.Ink, c, mid, 0.5f);
                         break;
                     case BarAction.Undo or BarAction.Redo:
                         bool can = i.Action == BarAction.Undo ? undo : redo;
@@ -193,7 +195,7 @@ sealed class BrushBar : IDisposable
             Rule(BarAction.Line);
             float left = a.Items.First(q => q.Action == BarAction.Undo).X;
             g.FillRectangle(Paint.Hair, Margin + left - 7.5f, Margin + 11, 1, Height - 22);
-            if (!_s.Lining || a.Compact && _s.LineTool.Selected == null) return;       // no room beside the choices, and the hint says it
+            if (!_s.Lining || a.Compact && (_s.LineTool.Selected == null || _s.LineTool.Sharp != null)) return;       // no room beside the choices, and the hint says it
             var line = a.Items.First(q => q.Action == BarAction.Line);
             float text = Margin + line.X + line.Width + 18;
             Paint.Text(g, info.Title, Paint.Type(a.Compact ? 11.5f : 13, true), Paint.Ink, text, mid - 8);
@@ -229,6 +231,8 @@ sealed class BrushBar : IDisposable
         BarAction.Curve => "Draw the next line as a smooth curve, shaped by control points.",
         BarAction.Straight => "Draw the next line with straight sides.",
         BarAction.Corner => "How round the corners are. All the way left keeps them sharp.",
+        BarAction.TopSmooth => "The top runs smoothly through this point.",
+        BarAction.TopSharp => "The top turns sharply at this point, and runs straight to the next sharp one.",
         BarAction.LetGo => _s.LineTool.Loose?.Extra == true ? _s.LineTool.OnFoot ? "Take this point away. The wall goes back to the line that the others make.   Key Delete" : "Take away the point you added.   Key Delete"
             : _s.LineTool.OnFoot ? "The point goes back to where it was first.   Key Delete" : "The point follows the earth again.   Key Delete",
         BarAction.MakeLevel => "Turn the platform level about its middle.",

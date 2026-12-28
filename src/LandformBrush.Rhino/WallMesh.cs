@@ -5,8 +5,8 @@ using Rhino.Geometry;
 
 namespace LandformBrush.RhinoPlugin;
 
-/// <summary>The face of one line, from its foot to its top, with the two edges as lines.</summary>
-sealed record WallMesh(Mesh Mesh, Line[] Edges)
+/// <summary>The face of one line, from its foot to its top, with the two edges as lines and the contours across it.</summary>
+sealed record WallMesh(Mesh Mesh, Line[] Edges, Line[] Thin, Line[] Heavy)
 {
     public static WallMesh Build(Ground g, IReadOnlyList<Breaks.Face> faces, double scale)
     {
@@ -43,6 +43,13 @@ sealed record WallMesh(Mesh Mesh, Line[] Edges)
         }
         mesh.Vertices.AddVertices(points); mesh.Normals.AddRange(shade); mesh.Faces.AddFaces(made);
         mesh.TextureCoordinates.SetTextureCoordinates(shade.Select(Relief.WallTone).ToArray());
-        return new(mesh, edges);
+        var thin = new List<Line>(); var heavy = new List<Line>();
+        foreach (var c in Contours.OnFaces(g, faces))
+        {
+            var to = c.Level % GroundDisplay.IndexEvery == 0 ? heavy : thin;
+            Point3d At(Vec3 p) => new Point3d(p.X, p.Y, p.Z) * scale;
+            for (int k = 1; k < c.Points.Length; k++) to.Add(new(At(c.Points[k - 1]), At(c.Points[k])));
+        }
+        return new(mesh, edges, thin.ToArray(), heavy.ToArray());
     }
 }

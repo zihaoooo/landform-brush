@@ -33,12 +33,11 @@ public static class Contours
     /// <param name="tolerance">How far a simplified line may leave the exact one, in feet.</param>
     public static List<Contour> Extract(Ground ground, NodeRect region, double tolerance = 0.01)
     {
-        double interval = ground.Interval;
         // Strokes call this for many tiles on every frame: working memory is kept per thread to spare the garbage collector.
         var segments = _segments ??= new();
         segments.Clear();
         var h = ground.Z; var br = ground.Breaks;
-        float inv = (float)(1 / interval);
+        float inv = (float)(1 / ground.Interval);
         for (int j = region.J0; j < region.J1; j++)
             for (int i = region.I0; i < region.I1; i++)
             {
@@ -58,29 +57,52 @@ public static class Contours
             }
         return Join(segments, (float)tolerance);
 
+        void Cut((int Id, Vec3 P) a, (int Id, Vec3 P) b, (int Id, Vec3 P) c) => Contours.Cut(segments, ground.Interval, a, b, c);
+
         (int Id, Vec3 P) At(int id)
         {
-            if (br != null && id >= br.FirstId) { var (x, y) = br.Place(id); return (id, new((float)x, (float)y, (float)br.Height(id))); }
+            if (br != null && id >= br.FirstId) return Beside(br, id);
             double nx = ground.OriginX + id % ground.Nx * ground.Cell, ny = ground.OriginY + id / ground.Nx * ground.Cell;
             if (ground.Dx != null) { nx += ground.Dx[id]; ny += ground.Dy![id]; }
             return (id, new((float)nx, (float)ny, h[id]));
         }
+    }
 
-        void Cut((int Id, Vec3 P) a, (int Id, Vec3 P) b, (int Id, Vec3 P) c)
+    /// <summary>
+    /// The same contours across the face of a wall or a platform. They join the ends on the ground at its foot to those at its top. On an
+    /// upright face they lie on each other in plan.
+    /// </summary>
+    public static List<Contour> OnFaces(Ground ground, IReadOnlyList<Breaks.Face> faces, double tolerance = 0.01)
+    {
+        var segments = _segments ??= new();
+        segments.Clear();
+        if (ground.Breaks is not { } br) return new();
+        foreach (var f in faces)
         {
-            float lo = Math.Min(a.P.Z, Math.Min(b.P.Z, c.P.Z)), hi = Math.Max(a.P.Z, Math.Max(b.P.Z, c.P.Z));
-            int last = (int)MathF.Floor((hi + Slack) * inv);
-            for (int level = (int)MathF.Floor((lo + Slack) * inv) + 1; level <= last; level++)
-            {
-                float z = (float)(level * interval), cut = z - Slack;
-                bool ua = a.P.Z >= cut, ub = b.P.Z >= cut, uc = c.P.Z >= cut;
-                if (ua == ub && ub == uc) continue;
-                // Uphill stays on the left, so neighbouring segments run head to tail.
-                var (one, two, three) = ub == uc ? (a, b, c) : uc == ua ? (b, c, a) : (c, a, b);
-                bool up = one.P.Z >= cut;
-                var p = Meet(one, two, z, level); var q = Meet(one, three, z, level);
-                segments.Add(up ? new(p.Item1, q.Item1, p.Item2, q.Item2) : new(q.Item1, p.Item1, q.Item2, p.Item2));
-            }
+            var a = Beside(br, f.Right0); var b = Beside(br, f.Right1); var c = Beside(br, f.Left1); var d = Beside(br, f.Left0);
+            if (a.Id != b.Id && b.Id != c.Id) Cut(segments, ground.Interval, a, b, c);
+            if (a.Id != d.Id && c.Id != d.Id) Cut(segments, ground.Interval, a, c, d);
+        }
+        return Join(segments, (float)tolerance);
+    }
+
+    static (int Id, Vec3 P) Beside(Breaks br, int id) { var (x, y) = br.Place(id); return (id, new((float)x, (float)y, (float)br.Height(id))); }
+
+    static void Cut(List<Segment> segments, double interval, (int Id, Vec3 P) a, (int Id, Vec3 P) b, (int Id, Vec3 P) c)
+    {
+        float inv = (float)(1 / interval);
+        float lo = Math.Min(a.P.Z, Math.Min(b.P.Z, c.P.Z)), hi = Math.Max(a.P.Z, Math.Max(b.P.Z, c.P.Z));
+        int last = (int)MathF.Floor((hi + Slack) * inv);
+        for (int level = (int)MathF.Floor((lo + Slack) * inv) + 1; level <= last; level++)
+        {
+            float z = (float)(level * interval), cut = z - Slack;
+            bool ua = a.P.Z >= cut, ub = b.P.Z >= cut, uc = c.P.Z >= cut;
+            if (ua == ub && ub == uc) continue;
+            // Uphill stays on the left, so neighbouring segments run head to tail.
+            var (one, two, three) = ub == uc ? (a, b, c) : uc == ua ? (b, c, a) : (c, a, b);
+            bool up = one.P.Z >= cut;
+            var p = Meet(one, two, z, level); var q = Meet(one, three, z, level);
+            segments.Add(up ? new(p.Item1, q.Item1, p.Item2, q.Item2) : new(q.Item1, p.Item1, q.Item2, p.Item2));
         }
     }
 

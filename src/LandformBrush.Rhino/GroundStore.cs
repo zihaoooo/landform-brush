@@ -12,7 +12,7 @@ namespace LandformBrush.RhinoPlugin;
 /// </summary>
 static class GroundStore
 {
-    const string GridKey = "LandformBrush.Grid", ContourKey = "LandformBrush.Contour", WallKey = "LandformBrush.Wall", LinesKey = "LandformBrush.Lines", IntervalKey = "LandformBrush.Interval";
+    const string GridKey = "LandformBrush.Grid", ContourKey = "LandformBrush.Contour", WallKey = "LandformBrush.Wall", FaceKey = "LandformBrush.OnFace", LinesKey = "LandformBrush.Lines", IntervalKey = "LandformBrush.Interval";
     const double Far = 1e4;                         // beyond this, single precision shows
 
     public static double Scale(RhinoDoc doc) => RhinoMath.UnitScale(UnitSystem.Feet, doc.ModelUnitSystem);
@@ -20,6 +20,8 @@ static class GroundStore
     public static bool IsGround(RhinoObject o) => o is MeshObject && o.Attributes.GetUserString(GridKey) != null;
 
     /// <summary>Whether this tool made the object.</summary>
+    /// <summary>Whether a curve is a contour across the face of a wall, where several elevations share one place.</summary>
+    public static bool IsOnFace(RhinoObject o) => o.Attributes.GetUserString(FaceKey) != null;
     public static bool IsOurs(RhinoObject o) => IsGround(o) || IsWall(o) || o.Attributes.GetUserString(ContourKey) != null;
     public static bool IsWall(RhinoObject o) => o is MeshObject && o.Attributes.GetUserString(WallKey) != null;
 
@@ -161,12 +163,15 @@ static class GroundStore
             id = doc.Objects.AddMesh(mesh, a);
         }
         foreach (var c in PartsOf(doc, id)) doc.Objects.Delete(c, true);
-        foreach (var c in Contours.Extract(g, new(0, 0, g.Nx - 1, g.Ny - 1)))
+        void Draw(Contour c, bool face)
         {
             var a = new ObjectAttributes { LayerIndex = c.Level % GroundDisplay.IndexEvery == 0 ? heavy : thin, Name = $"{c.Level * g.Interval:0.##} ft" };
             a.SetUserString(ContourKey, id.ToString());
+            if (face) a.SetUserString(FaceKey, "1");
             doc.Objects.AddCurve(new PolylineCurve(c.Points.Select(p => new Point3d(p.X * s, p.Y * s, p.Z * s) + offset)), a);
         }
+        foreach (var c in Contours.Extract(g, new(0, 0, g.Nx - 1, g.Ny - 1))) Draw(c, false);
+        foreach (var l in lines.All) foreach (var c in Contours.OnFaces(g, lines.FacesOf(l))) Draw(c, true);
         foreach (var l in lines.All)
         {
             var wall = WallMesh.Build(g, lines.FacesOf(l), s).Mesh;

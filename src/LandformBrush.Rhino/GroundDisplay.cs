@@ -252,6 +252,8 @@ sealed class GroundDisplay : DisplayConduit
         {
             if (w.Edges.Length == 0) continue;
             e.Display.DrawMeshShaded(w.Mesh, Relief.Stone);
+            if (w.Thin.Length > 0) e.Display.DrawLines(w.Thin, Line, 1);
+            if (w.Heavy.Length > 0) e.Display.DrawLines(w.Heavy, IndexLine, (int)Math.Round(1.5 * unit));
             e.Display.DrawLines(w.Edges, IndexLine, 2);
         }
         double b = clock.Elapsed.TotalMilliseconds;
