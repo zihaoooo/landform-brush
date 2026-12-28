@@ -110,6 +110,13 @@ public sealed class LandformBrushCommand : Command
                     delete = get.AddOption("Delete");
                     if (s.LineTool.Elevation != null) elevationOption = get.AddOptionDouble("Elevation", ref elevation, "Elevation in feet");
                 }
+                int straightOption = -1, radiusOption = -1;
+                var radius = new OptionDouble(s.LineTool.Radius ?? 0, 0, 1000); var straight = new OptionToggle(s.LineTool.Straight, "Curve", "Straight");
+                if (s.Lining)
+                {
+                    if (s.LineTool.Selected == null) straightOption = get.AddOptionToggle("Draw", ref straight);
+                    if (s.LineTool.Radius != null) radiusOption = get.AddOptionDouble("CornerRadius", ref radius, "Radius of the corners in feet, 0 for sharp ones");
+                }
                 var size = new OptionDouble(s.Size, 1, 400);
                 int sizeOption = get.AddOptionDouble("Size", ref size, "Brush width in feet");
                 var strength = new OptionDouble(s.Strength, 1, 10);
@@ -152,6 +159,8 @@ public sealed class LandformBrushCommand : Command
                     else if (o == line) s.Lining = true;
                     else if (o == delete) s.LineTool.Delete();
                     else if (o == elevationOption) s.LineTool.SetElevation(elevation.CurrentValue);
+                    else if (o == straightOption) s.LineTool.Straight = straight.CurrentValue;
+                    else if (o == radiusOption) s.LineTool.SetRadius(radius.CurrentValue);
                     else if (o == sizeOption) s.Size = size.CurrentValue;
                     else if (o == strengthOption) s.Strength = strength.CurrentValue;
                     else if (o == featherOption) s.Feather = feather.CurrentValue;
@@ -228,6 +237,9 @@ public sealed class LandformBrushCommand : Command
                     _s.Point(e.Viewport, new(e.Viewport.Size.Width / 2, e.Viewport.Size.Height * 11 / 20));       // the ring shows the setting
                     _bar.Slide(Bar, _box, e.WindowPoint.X);
                     break;
+                case BarAction.Curve: _s.LineTool.Straight = false; break;
+                case BarAction.Straight: _s.LineTool.Straight = true; break;
+                case BarAction.Corner: _bar.Slide(Bar, _box, e.WindowPoint.X); break;
                 case BarAction.LetGo: _s.LineTool.Delete(); break;
                 case BarAction.MakeLevel: _s.LineTool.MakeLevel(); break;
                 case BarAction.Remove: _s.LineTool.Remove(); break;
@@ -246,7 +258,7 @@ public sealed class LandformBrushCommand : Command
         {
             base.OnMouseMove(e);
             _bar.View = e.Viewport.Id;
-            if (Bar is BarAction.Size or BarAction.Strength or BarAction.Feather) { _bar.Slide(Bar, _box, e.WindowPoint.X); return; }
+            if (Bar is BarAction.Size or BarAction.Strength or BarAction.Feather or BarAction.Corner) { _bar.Slide(Bar, _box, e.WindowPoint.X); return; }
             _bar.Hover = _s.Stroking || _s.LineTool.Dragging ? BarAction.None : _bar.Hit(e.Viewport, e.WindowPoint).Action;
             if (_bar.Hover != BarAction.None) { _s.Leave(); return; }
             if (_s.Lining) { _s.LineTool.Move(e.Viewport, e.WindowPoint); return; }

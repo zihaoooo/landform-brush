@@ -16,9 +16,12 @@ namespace LandformBrush.RhinoPlugin;
 sealed class LineTool
 {
     public static readonly Color Free = Color.FromArgb(24, 110, 190);
-    public static readonly Color Foot = Color.FromArgb(0, 128, 138);
+    public static readonly Color Teal = Color.FromArgb(0, 128, 138);
     static readonly Color Hot = Color.FromArgb(232, 120, 20), Pin = Color.FromArgb(196, 60, 30), Bad = Color.FromArgb(206, 32, 32), Set = Color.FromArgb(150, 62, 44, 28);
     const double MostLean = 20;
+
+    const double MostRound = 60;
+    static bool _straight; static double _radius;   // how the next line is drawn
 
     readonly BrushSession _s;
     readonly List<(string Id, Plan Plan, Point3d[] On)> _curves = new();
@@ -39,14 +42,15 @@ sealed class LineTool
     {
         public required LandLine From; public required int Point; public required System.Drawing.Point Start;
         public required IReadOnlyList<LandLine> Before; public required Point3d At; public required Vector3d Back;
-        public double Height, Lean; public bool? Leaning; public bool FromAbove; public double Grab;
+        public double Height, Lean; public bool? Leaning; public bool Limited; public bool FromAbove; public double Grab;
     }
 
     sealed class Pull
     {
-        public required LandLine From; public required int Foot; public required System.Drawing.Point Start;
-        public required Point3d At; public required Point3d Grab; public required Func<double, double> Share; public required double Gap;
-        public required Carry Earth;
+        public required LandLine From; public required int Foot; public System.Drawing.Point Start;      // no point while corners are rounded
+        public Point3d At, Grab;
+        public required Carry? Earth;                       // none for a platform
+        public LandLine? To;                                // the points as pulled, on the old curve
         public double X, Y; public string? Problem; public Point3d[]? On;
     }
 
@@ -71,6 +75,12 @@ sealed class LineTool
     public LandLine? Selected => _s.Lines.Find(SelectedId);
     public bool Dragging => _drag != null || _pull != null;
     public bool Drawing => _sketch != null;
+    /// <summary>Whether new lines are drawn with straight sides. It also lays the curve being drawn anew.</summary>
+    public bool Straight { get => _straight; set { _straight = value; if (_sketch is { } k) Lay(k); } }
+    /// <summary>The radius that rounds corners, in feet: of the selected line, or of the next one. Null when there is nothing to round.</summary>
+    public double? Radius => Selected is { } l ? (_pull?.To ?? l).Corners?.Radius : _straight ? _radius : null;
+    /// <summary>The place of the radius on its slider, from 0 to 1, with the small ones further apart.</summary>
+    public double Rounding => Math.Sqrt(Math.Min(1, (Radius ?? 0) / MostRound));
     public bool AnyCurves => _curves.Count > 0;
     /// <summary>Whether the selected line has a curve in the document, which stays when the line is removed.</summary>
     public bool KeepsCurve => SelectedId is { } id && !_new.Contains(id);
@@ -136,18 +146,19 @@ sealed class LineTool
             if (!line.Closed && !plan.Closed && _s.Lines.Problem(plan, line.Id) == null) { soft ??= (float[])_s.Ground.H.Clone(); carry = new Carry(_s.Ground, _s.Lines, line); earth = carry.Apply(plan); }
             _s.Show(others);
             if (_s.Lines.Problem(plan) is { } why) { _s.Say($"An edited curve keeps its old place in the ground. {why}"); _drawn.Remove(line.Plan); _s.Show(keep); continue; }
-            var made = plan.Closed != line.Closed ? _s.Lines.Make(line.Id, plan) : plan.Closed ? Moved(line, plan)
-                : Lines.Refit(line, plan);
+            var made = plan.Closed != line.Closed ? _s.Lines.Make(line.Id, plan) : Refit(Core.Foot.Follow(line, plan), plan);
             _s.Show(others.Append(made).ToList());
             if (carry != null) _s.ShowEarth(earth.Union(carry.Rest()));
         }
         _s.Record(before, soft);
+    }
 
-        static LandLine Moved(LandLine line, Plan plan)
-        {
-            var c = plan.Centroid;
-            return new LandLine(line.Id, plan) { Level = line.PlaneAt(c.X, c.Y), RiseX = line.RiseX, RiseY = line.RiseY };
-        }
+    // A line on its new curve. A platform stays in its plane.
+    static LandLine Refit(LandLine line, Plan plan)
+    {
+        if (!plan.Closed) return Lines.Refit(line, plan);
+        var c = plan.Centroid;
+        return new LandLine(line.Id, plan) { Level = line.PlaneAt(c.X, c.Y), RiseX = line.RiseX, RiseY = line.RiseY, Corners = line.Corners };
     }
 
     static bool Same(Plan a, Plan b) => Math.Abs(a.Length - b.Length) < 0.02
@@ -170,8 +181,22 @@ sealed class LineTool
     /// <summary>The curve of some control points, flat at zero in the units of the document, as Rhino's own Curve command makes it.</summary>
     Curve? Shape(IReadOnlyList<Point2d> points, bool closed)
     {
+        if (_straight) return Shape(CornersOf(points, closed));
         var at = points.Select(p => new Point3d(p.X * _s.Scale + _s.Offset.X, p.Y * _s.Scale + _s.Offset.Y, 0)).ToList();
         return closed ? NurbsCurve.Create(true, Math.Min(3, at.Count - 1), at) : at.Count == 2 ? new LineCurve(at[0], at[1]) : Curve.CreateControlPointCurve(at, Math.Min(3, at.Count - 1));
+    }
+
+    static Corners CornersOf(IReadOnlyList<Point2d> points, bool closed) => new(points.Select(p => (p.X, p.Y)).ToArray(), _radius, closed);
+
+    /// <summary>Straight sides and the arcs between them.</summary>
+    Curve Shape(Corners corners)
+    {
+        Point3d At((double X, double Y) p) => new(p.X * _s.Scale + _s.Offset.X, p.Y * _s.Scale + _s.Offset.Y, 0);
+        var pieces = corners.Pieces();
+        if (pieces.All(p => p.Middle == null)) return new PolylineCurve(pieces.Select(p => At(p.From)).Append(At(pieces[^1].To)));
+        var whole = new PolyCurve();
+        foreach (var p in pieces) if (p.Middle is { } m) whole.Append(new Arc(At(p.From), At(m), At(p.To))); else whole.Append(new Line(At(p.From), At(p.To)));
+        return whole;
     }
 
     void Aim(RhinoViewport view, System.Drawing.Point pixel, Sketch k)
@@ -211,7 +236,7 @@ sealed class LineTool
         _sketch = null;
         string id = Guid.NewGuid().ToString();
         _new.Add(id); _drawn[plan] = curve;
-        Fix(id, plan);
+        Fix(id, plan, _straight ? CornersOf(k.Points, closed) : null);
         return true;
     }
 
@@ -232,15 +257,26 @@ sealed class LineTool
     // ---- the foot ----
 
     /// <summary>The curve in the document that a wall stands on, or a copy of it when it was deleted.</summary>
-    Curve CurveOf(LandLine l)
+    Curve CurveOf(LandLine l) => CurveOf(l, l.Plan);
+
+    /// <summary>The curve behind the plan of a wall, or behind its course before any pull. A course read from a file is a fine polyline.</summary>
+    Curve CurveOf(LandLine l, Plan plan)
     {
-        if (_drawn.TryGetValue(l.Plan, out var known)) return known;
-        return _drawn[l.Plan] = Guid.TryParse(l.Id, out var id) && _s.Doc.Objects.FindId(id) is { IsDeleted: false, Geometry: Curve c } ? c.DuplicateCurve()
-            : new PolylineCurve(l.Plan.Points.Select(p => new Point3d(p.X * _s.Scale + _s.Offset.X, p.Y * _s.Scale + _s.Offset.Y, 0)));
+        if (_drawn.TryGetValue(plan, out var known)) return known;
+        return _drawn[plan] = plan == l.Plan && Guid.TryParse(l.Id, out var id) && _s.Doc.Objects.FindId(id) is { IsDeleted: false, Geometry: Curve c } ? c.DuplicateCurve()
+            : new PolylineCurve(plan.Points.Select(p => new Point3d(p.X * _s.Scale + _s.Offset.X, p.Y * _s.Scale + _s.Offset.Y, 0)));
     }
 
-    /// <summary>A curve pulled at one station. Smooth stretches stay smooth and corners stay corners.</summary>
-    Curve Bend(Curve c, Plan plan, Func<double, double> share, double gap, double dx, double dy)
+    /// <summary>The curve that the points of a line make.</summary>
+    Curve CurveFor(LandLine l)
+    {
+        if (l.Corners is { } c) return Shape(c);
+        var course = l.Course ?? l.Plan; var was = CurveOf(l, course);
+        return Core.Foot.Rests(l) ? was : Bend(was, course, Core.Foot.Pulls(l), Core.Foot.Closest(l) * course.Length);
+    }
+
+    /// <summary>A curve pulled at its points. Smooth stretches stay smooth and corners stay corners.</summary>
+    Curve Bend(Curve c, Plan plan, Func<double, (double X, double Y)> pulls, double gap)
     {
         var t = new List<double> { c.Domain.Min };
         while (c.GetNextDiscontinuity(Continuity.G1_locus_continuous, t[^1], c.Domain.Max, Math.Cos(RhinoMath.ToRadians(8)), 1e9, out double at) && at < c.Domain.Max - 1e-9) t.Add(at);
@@ -254,8 +290,8 @@ sealed class LineTool
             var points = (part.DivideByCount(n, true) ?? new[] { part.Domain.Min, part.Domain.Max }).Select(u =>
             {
                 var p = part.PointAt(u);
-                double w = share(plan.Nearest((p.X - _s.Offset.X) / _s.Scale, (p.Y - _s.Offset.Y) / _s.Scale).S);
-                return p + new Vector3d(w * dx, w * dy, 0) * _s.Scale;
+                var by = pulls(plan.Nearest((p.X - _s.Offset.X) / _s.Scale, (p.Y - _s.Offset.Y) / _s.Scale).S / plan.Length);
+                return p + new Vector3d(by.X, by.Y, 0) * _s.Scale;
             }).ToList();
             parts.Add(Curve.CreateInterpolatedCurve(points, 3, CurveKnotStyle.Chord) ?? new PolylineCurve(points));
         }
@@ -292,7 +328,7 @@ sealed class LineTool
     bool Locked(LandLine l) => Guid.TryParse(l.Id, out var id) && _s.Doc.Objects.FindId(id) is { IsDeleted: false } o && (o.IsLocked || _s.Doc.Layers[o.Attributes.LayerIndex].IsLocked);
 
     Point3d FootAt(LandLine l, double s) => World(_s.Lines.Foot(l, s));
-    Point3d[] FootPoints(LandLine l) => l.Closed ? Array.Empty<Point3d>() : Lines.FootStations(l).Select(s => FootAt(l, s)).ToArray();
+    Point3d[] FootPoints(LandLine l) => l.Closed ? Array.Empty<Point3d>() : Core.Foot.Handles(l).Select(h => FootAt(l, h.S)).ToArray();
     Point3d[] FootLine(LandLine l, int n = 100) => Enumerable.Range(0, n + 1).Select(k => FootAt(l, l.Plan.Length * k / n)).ToArray();
 
     // Where the pointer is on a level plane through a point.
@@ -310,36 +346,61 @@ sealed class LineTool
         var by = (now - p.Grab) / _s.Scale;
         if (by.Length > _s.Ground.Width + _s.Ground.Depth) return;          // towards the horizon
         (p.X, p.Y) = (by.X, by.Y);
-        var plan = p.From.Plan.Bent(p.Share, p.X, p.Y);
-        p.Problem = _s.Lines.Problem(plan, p.From.Id);
+        Preview(p, Core.Foot.Pull(p.From, p.Foot, p.X, p.Y));
+    }
+
+    // Shows where the line would stand with its points as given.
+    void Preview(Pull p, LandLine to)
+    {
+        p.To = to;
+        var plan = Core.Foot.Plan(to);
+        p.Problem = _s.Lines.Problem(plan, to.Id);
         int n = Math.Clamp((int)(plan.Length / 1.5), 8, 1000);
-        p.On = Enumerable.Range(0, n + 1).Select(k => plan.At(plan.Length * k / n)).Select(q => World((q.X, q.Y, p.Earth.Foot(q.X, q.Y) + 0.05))).ToArray();
+        p.On = Enumerable.Range(0, n + 1).Select(k => plan.At(plan.Length * k / n)).Select(q => World((q.X, q.Y, (p.Earth?.Foot(q.X, q.Y) ?? to.PlaneAt(q.X, q.Y)) + 0.05))).ToArray();
     }
 
     void DropFoot(Pull p)
     {
         _pull = null;
-        if (p.On == null) return;
-        var was = CurveOf(p.From);
-        var curve = Bend(was, p.From.Plan, p.Share, p.Gap, p.X, p.Y);
-        var line = curve.ToPolyline(0.002 * _s.Scale, 0.01, 0, _s.Scale)?.ToPolyline();
-        var plan = line == null ? p.From.Plan.Bent(p.Share, p.X, p.Y) : new Plan(line.Select(q => ((q.X - _s.Offset.X) / _s.Scale, (q.Y - _s.Offset.Y) / _s.Scale)));
-        if ((p.Problem ?? _s.Lines.Problem(plan, p.From.Id)) is { } why) { _s.Say($"The wall stays where it was. {why}"); return; }
+        if (p.To is { } to) Put(p.From, to, p.Earth);
+    }
+
+    /// <summary>Moves a line to where its points now put it, with the earth against it and its curve. Returns whether it could.</summary>
+    bool Put(LandLine from, LandLine to, Carry? carry)
+    {
+        var curve = CurveFor(to);
+        var plan = PlanOf(curve, _s.Scale, _s.Offset) ?? Core.Foot.Plan(to);
+        if (_s.Lines.Problem(plan, from.Id) is { } why) { _s.Say($"The {(from.Closed ? "platform" : "wall")} stays as it was. {why}"); return false; }
         var before = _s.Lines.All;
         _drawn[plan] = curve;
         var soft = (float[])_s.Ground.H.Clone();
-        var earth = p.Earth.Apply(plan);
-        var made = Lines.Refit(p.From, plan, p.Share, p.X, p.Y);
+        var earth = carry?.Apply(plan) ?? NodeRect.Empty;
+        var made = Refit(to, plan);
         _s.Show(Replace(made));
-        _s.ShowEarth(earth.Union(p.Earth.Rest()));
+        if (carry != null) _s.ShowEarth(earth.Union(carry.Rest()));
         _s.Record(before, soft);
-        // The point stays active, though its place in the row may have changed.
-        double s = Lines.FootStations(p.From)[p.Foot]; int extra = p.From.Feet.ToList().IndexOf(s);
-        double now = extra >= 0 ? made.Feet[extra] : s * plan.Length / p.From.Plan.Length;
-        _foot = Lines.FootStations(made).Select((f, k) => (Math.Abs(f - now), k)).Min().k;
         _s.Lines.Prepare(made);
         Refresh();
+        return true;
     }
+
+    // ---- straight sides ----
+
+    /// <summary>Follows the slider of the corner radius, from 0 to 1. On a selected line the change is made when the slider is let go.</summary>
+    public void Round(double t) { double r = MostRound * t * t; Rounds(r < 5 ? Math.Round(2 * r) / 2 : Math.Round(r)); }
+
+    void Rounds(double radius)
+    {
+        if (Selected is not { } l) { _radius = radius; if (_sketch is { } k) Lay(k); return; }
+        if (l.Corners is not { } c || Locked(l)) { if (l.Corners != null && _s.Notice == null) _s.Say("The curve of this line is locked. Unlock it, or its layer, to round its corners."); return; }
+        if (_pull == null && radius == c.Radius) return;
+        _pull ??= new Pull { From = l, Foot = -1, Earth = l.Closed ? null : new Carry(_s.Ground, _s.Lines, l) };
+        _radius = radius;                       // the next line is drawn like this one
+        Preview(_pull, l with { Corners = c with { Radius = radius } });
+    }
+
+    /// <summary>Sets the corner radius of the selected line, or of the next one, to an exact number of feet.</summary>
+    public void SetRadius(double radius) { Rounds(radius); if (_pull is { } p) DropFoot(p); }
 
     /// <summary>Steps back once: a drag is called off, or the selection is let go. Returns whether there was anything to step back from.</summary>
     public bool Escape()
@@ -355,11 +416,11 @@ sealed class LineTool
     public void Deselect() { SelectedId = null; _point = _foot = -1; }
 
     /// <summary>Fixes a curve of the document into the ground. Returns whether it could.</summary>
-    public bool Fix(string id, Plan plan)
+    public bool Fix(string id, Plan plan, Corners? corners = null)
     {
         if (_s.Lines.Problem(plan) is { } why) { _s.Say(why); _refused = id; return false; }
         var before = _s.Lines.All;
-        _s.Show(before.Append(_s.Lines.Make(id, plan)).ToList());
+        _s.Show(before.Append(_s.Lines.Make(id, plan) with { Corners = corners }).ToList());
         _s.Record(before);
         SelectedId = id; _point = _foot = -1;
         if (Selected is { } made) _s.Lines.Prepare(made);
@@ -454,20 +515,17 @@ sealed class LineTool
         if (add is { Foot: true } on && Selected is { } stood && !Locked(stood))
         {
             var before = _s.Lines.All;
-            var made = stood with { Feet = stood.Feet.Append(on.S).OrderBy(f => f).ToArray() };
+            (var made, foot) = Core.Foot.Add(stood, on.S);
             _s.Show(Replace(made));
             _s.Record(before);
-            foot = Array.IndexOf(Lines.FootStations(made), on.S);
         }
         if ((foot >= 0 || add is { Foot: true }) && Selected is { } standing)
         {
             if (foot < 0) { _s.Say("The curve of this wall is locked. Unlock it, or its layer, to add a point to the foot."); return; }
-            var stations = Lines.FootStations(standing); var at = FootAt(standing, stations[foot]);
+            var at = FootPoints(standing)[foot];
             (_foot, _point) = (foot, -1);
             if (Locked(standing)) { _s.Say("The curve of this wall is locked. Unlock it, or its layer, to move the foot."); return; }
-            _pull = new Pull { From = standing, Foot = foot, Start = pixel, At = at, Grab = OnLevel(view, pixel, at) ?? at, Share = Plan.Pull(stations, foot),
-                Gap = Enumerable.Range(1, stations.Length - 1).Min(n => stations[n] - stations[n - 1]),
-                Earth = new Carry(_s.Ground, _s.Lines, standing) };
+            _pull = new Pull { From = standing, Foot = foot, Start = pixel, At = at, Grab = OnLevel(view, pixel, at) ?? at, Earth = new Carry(_s.Ground, _s.Lines, standing) };
             return;
         }
         if (k < 0 && Selected is { Closed: false } wall)
@@ -522,7 +580,7 @@ sealed class LineTool
         bool foot = Math.Abs(top.Distance - under.Distance) < 3 * _s.Dpi ? FromAbove(view) : under.Distance < top.Distance;
         var (d, share) = foot ? under : top;
         double s = share * wall.Plan.Length;
-        return d < 8 * _s.Dpi && share > 0.02 && share < 0.98 && (!foot || Lines.FootFits(wall, s)) ? (s, foot) : null;
+        return d < 8 * _s.Dpi && share > 0.02 && share < 0.98 && (!foot || Core.Foot.Fits(wall, s)) ? (s, foot) : null;
     }
 
     IReadOnlyList<LandLine> Replace(LandLine l) => _s.Lines.All.Select(o => o.Id == l.Id ? l : o).ToList();
@@ -569,6 +627,12 @@ sealed class LineTool
         {
             double height = d.Leaning!.Value ? d.Height : Math.Round(d.Height + by, 1), lean = d.Leaning.Value ? Math.Clamp(Math.Round(d.Lean + by, 1), 0, MostLean) : d.Lean;
             made = _s.Lines.Move(d.From, d.Point, height, lean);
+            double wanted = d.Leaning.Value ? d.Lean + by : 0, got = made.Points[d.Point].Lean;
+            d.Limited = wanted > got + 0.2;
+            string? why = !d.Limited ? null : got > MostLean - 0.1 ? $"A wall leans back {MostLean:0} ft at most."
+                : made.Corners != null ? "The corner is too tight for the wall to lean further. Round it more with Corner."
+                : "The bend is too tight for the wall to lean further. Widen it at the teal foot.";
+            if (why == null) _s.Quiet(); else if (_s.Notice != why) _s.Say(why);
         }
         _s.Show(Replace(made));
     }
@@ -605,11 +669,12 @@ sealed class LineTool
         if (_sketch is { } k) { k.Next = null; k.Closing = k.Ending = false; Lay(k); }
     }
 
-    /// <summary>The active point on the foot, in feet along it.</summary>
-    double? ActiveFoot => Selected is { Closed: false } l && _foot >= 0 && Lines.FootStations(l) is var at && _foot < at.Length ? at[_foot] : null;
+    /// <summary>The active point on the foot.</summary>
+    Core.Foot.Handle? ActiveFoot => Selected is { Closed: false } l && _foot >= 0 && Core.Foot.Handles(l) is var at && _foot < at.Length ? at[_foot] : null;
+    public bool OnFoot => ActiveFoot != null;
 
     /// <summary>The active point of a wall, when there is something to let go or take away.</summary>
-    public WallPoint? Loose => ActiveFoot is { } s ? Selected!.Feet.Contains(s) ? new WallPoint(s, Extra: true) : null : Selected is { Closed: false } l && _point >= 0 && _point < l.Points.Count && (l.Points[_point].Moved || l.Points[_point].Extra) ? l.Points[_point] : null;
+    public WallPoint? Loose => ActiveFoot is { } f ? f.Extra || f.Pulled ? new WallPoint(f.S, Extra: f.Extra) : null : Selected is { Closed: false } l && _point >= 0 && _point < l.Points.Count && (l.Points[_point].Moved || l.Points[_point].Extra) ? l.Points[_point] : null;
 
     /// <summary>Takes the selected line out of the ground, whatever point is active.</summary>
     public void Remove() { if (Dragging) return; _point = _foot = -1; Delete(); }
@@ -631,10 +696,9 @@ sealed class LineTool
         var before = _s.Lines.All;
         if (ActiveFoot is { } foot)
         {
-            if (!l.Feet.Contains(foot)) { _s.Say("This point on the foot always stays. Remove in the bar takes the whole wall away."); return; }
-            _s.Show(Replace(l with { Feet = l.Feet.Where(f => f != foot).ToArray() }));      // the wall keeps its course
-            _foot = -1;
-            _s.Record(before);
+            if (!foot.Extra && !foot.Pulled) { _s.Say("This point on the foot always stays. Remove in the bar takes the whole wall away."); return; }
+            if (Locked(l)) { _s.Say("The curve of this wall is locked. Unlock it, or its layer, to change the foot."); return; }
+            if (Put(l, Core.Foot.Remove(l, _foot), new Carry(_s.Ground, _s.Lines, l)) && foot.Extra) _foot = -1;
             return;
         }
         if (!l.Closed && _point >= 0 && _point < l.Points.Count)
@@ -661,17 +725,19 @@ sealed class LineTool
 
     // ---- drawing ----
 
-    public string Hint => _pull != null ? "Drag the foot to where the wall should stand. Esc puts it back."
+    public string Hint => _pull is { Foot: < 0 } ? "Let go to round the corners. Esc leaves them as they were."
+        : _pull != null ? "Drag the foot to where the wall should stand. Esc puts it back."
         : _drag != null ? _drag.From.Closed ? "Esc puts the platform back." : _above ? "Drag back from the foot to lean. Esc puts it back." : "Up and down for the height, back from the foot to lean. Esc puts it back."
         : _sketch is { } k
         ? k.Closing ? "Click to close the curve into a platform."
-            : k.Points.Count < 2 ? "Click the next point.   Esc drops the curve."
-            : (k.Points.Count > 2 ? "Click on. Enter ends it as a wall, the first point closes it into a platform." : "Click on, or press Enter to end it as a wall.") + "   Ctrl Z takes back a point. Esc drops the curve."
+            : k.Points.Count < 2 ? $"Click the next {(_straight ? "corner" : "point")}.   Esc drops the {(_straight ? "line" : "curve")}."
+            : (k.Points.Count > 2 ? "Click on. Enter ends it as a wall, the first point closes it into a platform." : "Click on, or press Enter to end it as a wall.") + "   Ctrl Z takes back a point. Esc drops the " + (_straight ? "line." : "curve.")
         : _add is { } add ? add.Foot ? "Click to add a point to the foot, to bend the wall there." : "Click to add a point to the top."
         : Selected is { } l
         ? l.Closed ? "Drag the middle to lift, an end to tilt.   Click another line to switch, or empty ground to let go."
             : (_above ? "Orange top: drag a point back to lean, or lift it in Perspective." : "Orange top: drag a point up, down or back.") + "   Teal foot: drag a point to move the wall.   Click either line to add a point.   Click empty ground to let go."
         : _hover != null && _curves.Any(c => c.Id == _hover) ? "Click to use this curve: open for a wall, closed for a platform."
+        : _straight ? "Click the corners on the ground. Close the line for a platform." + (AnyCurves ? "   Or click a blue curve to use it." : "")
         : AnyCurves ? "Click on the ground to draw a wall or a platform, or click a blue curve to use it."
         : _s.Lines.All.Count > 0 ? "Click on the ground to draw another, or click a wall or a platform to shape it."
         : "Click on the ground to draw a wall. Close the curve for a platform.";
@@ -686,15 +752,15 @@ sealed class LineTool
             {
                 int walls = _s.Lines.All.Count(o => !o.Closed), platforms = _s.Lines.All.Count - walls;
                 static string Many(int n, string one) => n == 1 ? $"1 {one}" : $"{n} {one}s";
-                return ($"{Many(walls, "wall")}, {Many(platforms, "platform")}", _curves.Count == 0 ? "click on the ground to draw" : $"{Many(_curves.Count, "curve")} ready to click");
+                return ($"{Many(walls, "wall")}, {Many(platforms, "platform")}", _curves.Count == 0 ? "click the ground to draw" : $"{Many(_curves.Count, "curve")} ready to click");
             }
             if (l.Closed)
             {
                 double grade = 100 * Math.Sqrt(l.RiseX * l.RiseX + l.RiseY * l.RiseY);
-                return ($"Platform at {l.Level:0.0} ft", $"{l.Plan.Area:#,0} sq ft, {(grade < 0.05 ? "level" : $"slope {grade:0.0}%")}");
+                return ($"Platform at {l.Level:0.0} ft", $"{l.Plan.Area:#,0} sq ft, {(grade < 0.05 ? "level" : l.Corners != null ? $"{grade:0.0}%" : $"slope {grade:0.0}%")}");
             }
             double high = Enumerable.Range(0, 41).Max(k => _s.Lines.Top(l, l.Plan.Length * k / 40).Z - _s.Lines.Foot(l, l.Plan.Length * k / 40).Z);
-            return ($"Wall, {l.Plan.Length:0} ft long", high < 0.05 ? "no height yet" : $"up to {high:0.0} ft high");
+            return ($"Wall, {l.Plan.Length:0} ft{(l.Corners == null ? " long" : "")}", high < 0.05 ? "no height yet" : $"up to {high:0.0} ft high");
         }
     }
 
@@ -705,7 +771,7 @@ sealed class LineTool
         {
             if (Selected is not { } l) return null;
             if (l.Closed) { var c = l.Middle; var e = l.Plan.Ends(); return (new(c.X, c.Y), new(e[0].X - e[1].X, e[0].Y - e[1].Y)); }
-            double s = ActiveFoot is { } foot && (_pull != null || _hoverPoint < 0) ? foot : _drag != null ? l.Points[_drag.Point].S : _hoverPoint >= 0 && _hoverPoint < l.Points.Count ? l.Points[_hoverPoint].S
+            double s = ActiveFoot is { } foot && (_pull != null || _hoverPoint < 0) ? foot.S : _drag != null ? l.Points[_drag.Point].S : _hoverPoint >= 0 && _hoverPoint < l.Points.Count ? l.Points[_hoverPoint].S
                 : _point >= 0 && _point < l.Points.Count ? l.Points[_point].S : l.Plan.Length / 2;
             var p = l.Plan.At(s); var m = l.Plan.Normal(s);
             return (new(p.X, p.Y), new(m.X, m.Y));
@@ -729,9 +795,9 @@ sealed class LineTool
         {
             if (!sel.Closed)
             {
-                e.Display.DrawPolyline(FootLine(sel), _pull == null ? Foot : Color.FromArgb(90, Foot), Px(4));
+                e.Display.DrawPolyline(FootLine(sel), _pull == null ? Teal : Color.FromArgb(90, Teal), Px(4));
                 foreach (var (p, k) in FootPoints(sel).Select((p, k) => (p, k)))
-                    if (_pull == null) Handle(p, PointStyle.Square, k == _hoverFoot || k == _foot, false, Foot);
+                    if (_pull == null) Handle(p, PointStyle.Square, k == _hoverFoot || k == _foot, false, Teal);
             }
             e.Display.DrawPolyline(TopLine(sel), Hot, Px(2.5));
             var at = Points(sel);
@@ -744,15 +810,18 @@ sealed class LineTool
         }
         if (_pull is { On: { } on } pull)
         {
-            var color = pull.Problem != null ? Bad : Foot;
+            var color = pull.Problem != null ? Bad : Teal;
             e.Display.DrawPolyline(on, Color.FromArgb(70, color), Px(10));
             e.Display.DrawPolyline(on, color, Px(3));
-            var to = OnGround(pull.At.X / _s.Scale - _s.Offset.X / _s.Scale + pull.X, pull.At.Y / _s.Scale - _s.Offset.Y / _s.Scale + pull.Y);
-            e.Display.DrawLine(pull.At, to, color, Px(1));
-            Handle(to, PointStyle.Square, true, true, color);
+            if (pull.Foot >= 0)
+            {
+                var to = OnGround(pull.At.X / _s.Scale - _s.Offset.X / _s.Scale + pull.X, pull.At.Y / _s.Scale - _s.Offset.Y / _s.Scale + pull.Y);
+                e.Display.DrawLine(pull.At, to, color, Px(1));
+                Handle(to, PointStyle.Square, true, true, color);
+            }
         }
         if (_add is { } add && Selected is { Closed: false } open)
-            Handle(add.Foot ? FootAt(open, add.S) : World(_s.Lines.Top(open, add.S)), add.Foot ? PointStyle.Square : PointStyle.RoundControlPoint, true, false, add.Foot ? Foot : Hot);
+            Handle(add.Foot ? FootAt(open, add.S) : World(_s.Lines.Top(open, add.S)), add.Foot ? PointStyle.Square : PointStyle.RoundControlPoint, true, false, add.Foot ? Teal : Hot);
         if (_start is { } begin) Handle(begin, PointStyle.RoundControlPoint, false, false, Free);
         if (_sketch is { } k2)
         {
@@ -779,18 +848,20 @@ sealed class LineTool
     {
         get
         {
+            if (_pull is { On: { } on, Foot: < 0 } r)
+                return (on[on.Length / 2], r.Problem != null ? "does not fit" : $"radius {Radius:0.#} ft", r.Problem != null ? Bad : Teal);
             if (_pull is { On: not null } p)
-                return (OnGround((p.At.X - _s.Offset.X) / _s.Scale + p.X, (p.At.Y - _s.Offset.Y) / _s.Scale + p.Y), p.Problem != null ? "too close to another line" : $"moved {Math.Sqrt(p.X * p.X + p.Y * p.Y):0.0} ft", p.Problem != null ? Bad : Foot);
+                return (OnGround((p.At.X - _s.Offset.X) / _s.Scale + p.X, (p.At.Y - _s.Offset.Y) / _s.Scale + p.Y), p.Problem != null ? "too close to another line" : $"moved {Math.Sqrt(p.X * p.X + p.Y * p.Y):0.0} ft", p.Problem != null ? Bad : Teal);
             if (_sketch is { } q)
             {
                 if (q.On.Length == 0 || (q.Closing ? q.Points[0] : q.Next) is not { } end) return null;
                 return (OnGround(end.X, end.Y), q.Crossing ? "crosses a line" : q.Closing ? "platform" : $"{q.Length:0} ft long", q.Crossing ? Bad : Free);
             }
             if (Selected is not { } l) return null;
-            if (_drag == null && _hoverFoot >= 0 && !l.Closed && Lines.FootStations(l) is var stations && _hoverFoot < stations.Length)
+            if (_drag == null && _hoverFoot >= 0 && !l.Closed && Core.Foot.Handles(l) is var handles && _hoverFoot < handles.Length)
             {
-                var foot = _s.Lines.Foot(l, stations[_hoverFoot]);
-                return (World(foot), $"foot {foot.Z:0.0} ft", Foot);
+                var foot = _s.Lines.Foot(l, handles[_hoverFoot].S);
+                return (World(foot), $"foot {foot.Z:0.0} ft", Teal);
             }
             int k = _drag?.Point ?? (_hoverPoint >= 0 ? _hoverPoint : _point);
             if (l.Closed)
@@ -803,6 +874,7 @@ sealed class LineTool
             if (k < 0 || k >= l.Points.Count) return null;
             var top = _s.Lines.Top(l, l.Points[k].S); var under = _s.Lines.Foot(l, l.Points[k].S);
             string lean = l.Points[k].Lean != 0 ? $"   leans {l.Points[k].Lean:0.0} ft" : "";
+            if (_drag?.Limited == true) lean += ", its limit";
             return (World(top), $"top {top.Z:0.0} ft   wall {Math.Max(0, top.Z - under.Z):0.0} ft{lean}{(l.Points[k].Moved ? "" : "   follows the earth")}", Pin);
         }
     }

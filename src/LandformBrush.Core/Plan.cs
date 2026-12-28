@@ -198,8 +198,7 @@ public sealed class Plan
 
     /// <summary>
     /// How much of a pull at one station reaches the rest of a curve: 1 there, 0 at every other station, along the smoothest curve
-    /// between them, so that a pulled line bends like a thin rod. Where stations stand so unevenly that the rod would swing far out on
-    /// the other side, the pull fades out at the two stations beside it instead.
+    /// between them, so that a pulled line bends like a thin rod.
     /// </summary>
     public static Func<double, double> Pull(IReadOnlyList<double> stations, int pulled)
     {
@@ -214,30 +213,24 @@ public sealed class Plan
             m[k] = (6 * ((y[k + 1] - y[k]) / b - (y[k] - y[k - 1]) / a) - a * m[k - 1]) / w;
         }
         for (int k = n - 2; k > 0; k--) m[k] -= c[k] * m[k + 1];
-        double Rod(double s)
+        return s =>
         {
             int k = 0;
             while (k < n - 2 && s > stations[k + 1]) k++;
             double h = stations[k + 1] - stations[k], b = Math.Clamp((s - stations[k]) / h, 0, 1), a = 1 - b;
             return a * y[k] + b * y[k + 1] + ((a * a * a - a) * m[k] + (b * b * b - b) * m[k + 1]) * h * h / 6;
-        }
-        double Near(double s)
-        {
-            int to = s < stations[pulled] ? pulled - 1 : pulled + 1;
-            if (to < 0 || to == n) return 1;
-            double t = Math.Clamp((s - stations[to]) / (stations[pulled] - stations[to]), 0, 1);
-            return t * t * t * (t * (6 * t - 15) + 10);
-        }
-        bool swings = Enumerable.Range(0, 201).Select(k => Rod(stations[0] + (stations[n - 1] - stations[0]) * k / 200)).Any(w => w < -0.3 || w > 1.2);
-        return swings ? Near : Rod;
+        };
     }
 
     /// <summary>The curve with one of its stations pulled by a distance.</summary>
-    public Plan Bent(Func<double, double> pull, double dx, double dy)
+    public Plan Bent(Func<double, double> pull, double dx, double dy) => Moved(s => { double w = pull(s); return (w * dx, w * dy); });
+
+    /// <summary>The curve with every point moved by its own distance, given by the feet along it.</summary>
+    public Plan Moved(Func<double, (double X, double Y)> by)
     {
         int n = (int)Math.Clamp(Length / 0.5, 60, 1500);
         return new(_run.Concat(Enumerable.Range(1, n - 1).Select(k => Length * k / n)).OrderBy(s => s)
-            .Select(s => { var p = At(s); double w = pull(s); return (p.X + w * dx, p.Y + w * dy); }));
+            .Select(s => { var p = At(s); var d = by(s); return (p.X + d.X, p.Y + d.Y); }));
     }
 
     /// <summary>Whether the curve crosses itself, or another one, or comes closer to the other one than a distance.</summary>

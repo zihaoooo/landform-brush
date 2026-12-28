@@ -29,7 +29,9 @@ as tall as the difference in height, and it fades to nothing at an open end. A b
 passes a wall only around its end. Tests check all of this on an S-curve wall and a curved platform.
 
 The brushes move one soft ground. Platforms and shaped walls are worked out over it, so taking a line away gives it back. A leaning wall
-shifts the ground behind it sideways, which keeps one height per node. All of this is saved in the document with the ground mesh.
+shifts the ground behind it sideways, which keeps one height per node. Between two
+parts of a bent wall that lean towards each other, the ground is pressed together evenly, and the lean stops while a quarter of the room is
+left. The foot of a wall is kept as its first course and how far each point was pulled since, so a point can be taken away again. All of this is saved in the document with the ground mesh.
 
 ## Performance
 
@@ -96,6 +98,10 @@ Tried in Rhino 8.38 for Windows with real mouse and keyboard input:
   a straight line; a curve that crosses another; undo and redo of a drawn wall; a change of Detail before finishing; the drawn curves in the
   document; adding a point to the top of a wall, and to its foot in the Perspective and Top views, with a drag, undo, redo, Delete, a locked curve
   and reopening in the same session; Rhino's Polyline started with Line in hand and the return after it; a selected curve that rises and falls.
+- Version 0.6, by the same script: a wall and a platform with straight sides and rounded corners; the radius changed on a selected line, with undo;
+  a corner added, pulled and deleted; a pulled point on the foot deleted, which brings the first curve back, with undo; the lean of a wall in
+  hairpins with a radius of 4 and 12 ft, which stops at three quarters of the radius with its note and leaves no hole in the ground. When only
+  one arm of a narrow hairpin leans strongly near its open end, a few triangles of the ground past that end still overlap.
 - Gentler and flat slopes, every Detail level before the first stroke, and a change of Detail after one.
 - An existing mesh, a trimmed surface with a curved outline, 2 ft contour curves, and a mesh at survey coordinates near
   900,000 ft, each brushed, and all but the plain mesh saved, reopened and brushed on. Rhino's undo brings the original back.

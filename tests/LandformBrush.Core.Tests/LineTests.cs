@@ -102,12 +102,9 @@ public class LineTests
         }
     }
 
-    [Fact]
-    public void Ground_behind_a_leaning_wall_never_folds()
+    /// <summary>Triangles of the ground that are turned over.</summary>
+    static int TurnedOver(Ground g)
     {
-        var (g, l) = Site();
-        var line = Shaped(l, 4);
-        Assert.True(line.Leans);
         var br = g.Breaks!;
         double Turn(int a, int b, int c) { var (p, q, r) = (br.Place(a), br.Place(b), br.Place(c)); return (q.X - p.X) * (r.Y - p.Y) - (q.Y - p.Y) * (r.X - p.X); }
         int bad = 0;
@@ -118,9 +115,35 @@ public class LineTests
                 if (br.IsCut(k)) { var t = br.Triangles(k); for (int m = 0; m < t.Count; m += 3) if (Turn(t[m], t[m + 1], t[m + 2]) < -1e-3) bad++; }
                 else if (Turn(k, k + 1, k + g.Nx + 1) <= 0 || Turn(k, k + g.Nx + 1, k + g.Nx) <= 0) bad++;
             }
-        Assert.Equal(0, bad);
+        return bad;
+    }
+
+    [Fact]
+    public void Ground_behind_a_leaning_wall_never_folds()
+    {
+        var (g, l) = Site();
+        var line = Shaped(l, 4);
+        Assert.True(line.Leans);
+        var br = g.Breaks!;
+        Assert.Equal(0, TurnedOver(g));
         // Nothing moves on the side of the foot.
         foreach (var f in l.FacesOf(line)) { int foot = line.Side > 0 ? f.Right0 : f.Left0; Assert.Equal(br.Position(foot).X, br.Place(foot).X, 1e-3); }
+    }
+
+    [Theory]
+    [InlineData(4, 4, false), InlineData(4, 4, true), InlineData(12, 12, false), InlineData(12, 12, true), InlineData(12, 6, true)]
+    public void A_wall_in_a_tight_bend_leans_back_to_three_quarters_of_the_room(double radius, double neck, bool whole)
+    {
+        // A hairpin open to the higher ground, whose sides may come closer together than its tip is wide.
+        var (g, l) = Site();
+        var corners = new Corners(new[] { (190.0, 72 - neck), (130, 72 - neck), (110, 72 - radius), (90, 72 - radius), (90, 72 + radius), (110, 72 + radius), (130, 72 + neck), (190, 72 + neck) }, radius, false);
+        var line = Fix(l, corners.Plan());
+        for (int k = 0; whole && k < 5; k++) line = Put(l, l.Move(line, k, l.Top(line, line.Points[k].S).Z + 8, 0.72 * neck));
+        line = Put(l, l.Move(line, 2, l.Top(line, line.Points[2].S).Z + 8, 19));
+        Assert.True(line.Points[2].Lean > 0.72 * neck);
+        if (radius == neck) Assert.Equal(0.75 * radius, line.Points[2].Lean, 0.03 * radius);
+        Assert.InRange(TurnedOver(g), 0, whole ? 10 : 0);         // a few remain at the open mouth, past the ends of the wall
+        Assert.False(new Plan(Enumerable.Range(0, 400).Select(k => { var q = l.Top(line, line.Plan.Length * k / 399); return (q.X, q.Y); })).Crosses());
     }
 
     [Fact]
@@ -175,29 +198,57 @@ public class LineTests
         }
     }
 
+    static LandLine Bent(LandLine spec) => Lines.Refit(spec, Foot.Plan(spec));
+    static double Off(Plan a, Plan b) => Enumerable.Range(0, 200).Max(k => { var p = a.At(a.Length * k / 199); return b.Nearest(p.X, p.Y).Distance; });
+
     [Fact]
-    public void A_point_added_to_the_foot_bends_the_wall_there_and_is_saved()
+    public void A_point_taken_from_the_foot_gives_back_the_curve_that_the_others_make()
     {
         var (_, l) = Site();
         var line = Shaped(l, 4);
         double len = line.Plan.Length;
-        Assert.False(Lines.FootFits(line, 0.4 * len));
-        foreach (double share in new[] { 0.05, 0.23, 0.3, 0.5, 0.95 })
-        {
-            Assert.True(Lines.FootFits(line, share * len));
-            var more = line with { Feet = new[] { share * len } };
-            var at = Lines.FootStations(more); int k = Array.IndexOf(at, share * len);
-            Assert.Equal(7, at.Length);
-            var pull = Plan.Pull(at, k);
-            for (int m = 0; m < at.Length; m++) Assert.Equal(m == k ? 1 : 0, pull(at[m]), 9);
-            for (double s = 0; s < len; s++) Assert.InRange(pull(s), -0.31, 1.21);
-            var plan = line.Plan.Bent(pull, 2, -3); var (x, y) = line.Plan.At(share * len);
-            var made = Lines.Refit(more, plan, pull, 2, -3);
-            var (u, v) = plan.At(made.Feet[0]);
-            Assert.Equal(x + 2, u, 0.05); Assert.Equal(y - 3, v, 0.05);
-            Assert.Equal(made.Feet, LinesText.Read(LinesText.Write(new[] { made }))[0].Feet);
-        }
-        Assert.Empty(LinesText.Read(LinesText.Write(new[] { line }))[0].Feet);
+        Assert.False(Foot.Fits(line, 0.4 * len));
+        var other = Bent(Foot.Pull(line, 1, -3, 4));                  // one of the points every wall has
+        foreach (var start in new[] { line, other })
+            foreach (double share in new[] { 0.05, 0.25, 0.5, 0.7, 0.95 })
+            {
+                double s = share * start.Plan.Length;
+                Assert.True(Foot.Fits(start, s));
+                var (added, k) = Foot.Add(start, s);
+                Assert.Equal(s, Foot.Handles(added)[k].S, 0.1);
+                Assert.True(Off(Foot.Plan(added), start.Plan) < 0.01);             // adding alone changes nothing
+                var made = Bent(Foot.Pull(added, k, 2, -3)); var (x, y) = start.Plan.At(s);
+                Assert.True(made.Plan.Nearest(x + 2, y - 3).Distance < 0.05);
+                var (more, m) = Foot.Add(made, Math.Min(share + 0.05, 0.9) * made.Plan.Length);
+                Assert.True(Off(Foot.Plan(more), made.Plan) < 0.01);
+                made = LinesText.Read(LinesText.Write(new[] { Bent(Foot.Pull(more, m, 1, 1)) }))[0];
+                made = Bent(Foot.Remove(Bent(Foot.Remove(made, k)), k));           // the later one moves up
+                Assert.True(Off(made.Plan, start.Plan) < 0.01);
+                Assert.Equal(start.Points.Select(p => p.S), made.Points.Select(p => p.S), (a, b) => Math.Abs(a - b) < 0.02);
+            }
+        Assert.True(Off(Bent(Foot.Remove(other, 1)).Plan, line.Plan) < 1e-3);
+    }
+
+    [Fact]
+    public void Straight_sides_keep_straight_and_their_corners_are_round_to_the_radius()
+    {
+        var c = new Corners(new[] { (100.0, 100.0), (160, 100), (160, 150) }, 10, false);
+        var plan = c.Plan();
+        Assert.Equal(110 - 20 + 5 * Math.PI, plan.Length, 0.01);
+        Assert.Equal(110, (c with { Radius = 0 }).Plan().Length, 9);
+        for (double s = 0; s < plan.Length; s++) { var (x, y) = plan.At(s); Assert.True(y < 100.001 || x > 159.999 || Math.Abs(Math.Sqrt((x - 150) * (x - 150) + (y - 110) * (y - 110)) - 10) < 0.01); }
+        var (_, l) = Site();
+        var wall = l.Make("a", plan) with { Corners = c };
+        Assert.False(Foot.Fits(wall, plan.Length * 0.52));                         // on the arc
+        var (more, k) = Foot.Add(wall, 25);
+        Assert.Equal(1, k); Assert.True(Off(Foot.Plan(more), plan) < 1e-6);
+        var pulled = Bent(Foot.Pull(more, k, 0, -20));
+        Assert.True(pulled.Plan.Length > plan.Length + 5);
+        pulled = LinesText.Read(LinesText.Write(new[] { pulled }))[0];
+        Assert.True(Off(Bent(Foot.Remove(pulled, k)).Plan, plan) < 1e-3);
+        var box = new Corners(new[] { (0.0, 0.0), (40, 0), (40, 20), (0, 20) }, 100, true);
+        Assert.True(box.Plan().Closed); Assert.False(box.Plan().Crosses());        // the radius gives way to short sides
+        Assert.Equal(800 - (4 - Math.PI) * 100, box.Plan().Area, 1.0);
     }
 
     [Fact]

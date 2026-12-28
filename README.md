@@ -54,7 +54,11 @@ The line on the ground from **A** to **A′** shows in every view where it is cu
 Ctrl+Z takes back the last point, and Esc drops the curve. The curve goes into the document with the ground, on the current layer. While a line is
 selected, the first click on empty ground lets it go and the next one draws.
 
-**To use a curve you already have**, from a plan or drawn with Rhino's own tools for exact corners, click **Line** and click the curve: it shows
+**For straight sides**, choose **Straight** in the bar and click the corners. **Corner** rounds them, up to a radius of 60 ft, and all the way
+left keeps them sharp. The same slider rounds a straight line that is already drawn, when you select it. Where a side is too short for the
+radius, its corners are rounded less. The command line takes an exact radius.
+
+**To use a curve you already have**, from a plan or drawn with Rhino's own tools, click **Line** and click the curve: it shows
 in blue on the ground. Or select it first and run the command. It may be flat or drawn over the surface; only its plan counts. When you start a
 Rhino curve tool while Line is in hand, the brush makes way for it and comes back when the curve is done.
 
@@ -66,11 +70,11 @@ the wall itself: click it, and its two lines appear, the orange top and the teal
 
 | To | Do |
 |---|---|
-| Move the wall in plan | Drag a square on its foot. The wall keeps its elevations, the earth against it comes along, and your curve in the document moves along when you finish |
+| Move the wall in plan | Drag a square on its foot. On a wall with straight sides the squares are its ends and corners. The wall keeps its elevations, the earth against it comes along, and your curve in the document moves along when you finish |
 | Raise or lower the top | Drag a round point on the top up or down, in Perspective. The earth behind follows |
-| Lean the wall back | Drag a point back from the foot, up to 20 ft. In the Top view every drag leans |
-| Add a point | Click the selected wall between two points: its orange top for a point that shapes the height, its teal foot for one that bends the wall in plan. A point shows under the pointer where it will go. Zoom in when the points stand close together. Where the two lines lie on each other, a click in the Top view goes to the foot, and in any other view to the top |
-| Let a point go | Click it, then **Let go** in the bar or Delete. It follows the earth again. A point you added is taken away; the wall keeps its course when that point was on the foot |
+| Lean the wall back | Drag a point back from the foot, up to 20 ft. In the Top view every drag leans. In a tight bend the wall leans to about three quarters of the radius of the bend, and a note says so |
+| Add a point | Click the selected wall between two points: its orange top for a point that shapes the height, its teal foot for one that bends the wall in plan, or a corner on a straight side. A point shows under the pointer where it will go. Zoom in when the points stand close together. Where the two lines lie on each other, a click in the Top view goes to the foot, and in any other view to the top |
+| Let a point go | Click it, then **Let go** in the bar or Delete. It follows the earth again. A point you added is taken away. On the foot, the wall goes back to the line that its other points make |
 | Shape another line | Click it. Click empty ground or press Esc to select nothing |
 | Lift or tilt a platform in the Top view | Drag its points up the screen. **Level it** in the bar takes the tilt away |
 | Take a line out of the ground | Select it and click **Remove** in the bar. The ground under it comes back, and a curve that was in the document stays there |

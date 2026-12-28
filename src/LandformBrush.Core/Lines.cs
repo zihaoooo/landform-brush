@@ -28,8 +28,13 @@ public sealed record LandLine(string Id, Plan Plan)
     /// <summary>The side whose edge the points shape: 1 left, -1 right, 0 while no point has been moved.</summary>
     public int Side { get; init; }
     public IReadOnlyList<WallPoint> Points { get; init; } = Array.Empty<WallPoint>();
-    /// <summary>Points the user added to the foot, in feet along the line.</summary>
-    public IReadOnlyList<double> Feet { get; init; } = Array.Empty<double>();
+
+    /// <summary>The curve before its foot was pulled, or null while it stands there. See <see cref="Foot"/>.</summary>
+    public Plan? Course { get; init; }
+    /// <summary>The points of the foot that were added or pulled.</summary>
+    public IReadOnlyList<FootPoint> Feet { get; init; } = Array.Empty<FootPoint>();
+    /// <summary>The corners, when the line was drawn with straight sides.</summary>
+    public Corners? Corners { get; init; }
 
     public bool Closed => Plan.Closed;
     public bool Shaped => !Closed && Side != 0 && Points.Any(p => p.Moved);
@@ -116,57 +121,38 @@ public sealed class Lines
         var points = line.Points.ToArray();
         points[point] = points[point] with { Height = height, Lean = height == null ? 0 : lean };
         var made = line with { Points = points, Side = points.Any(p => p.Moved) ? side : 0 };
-        // The top may not fold over itself: ease the lean until it runs the same way as the foot.
-        for (int k = 0; k < 24 && made.Leans && Folds(made); k++)
+        if (!made.Leans || !Folds(made)) return made;
+        // The top may not fold over itself: find the furthest lean at which it still runs the same way as the foot.
+        double least = 0, most = points[point].Lean;
+        for (int k = 0; k < 9; k++)
         {
-            points[point] = points[point] with { Lean = points[point].Lean * 0.85 };
-            made = made with { Points = points.ToArray() };
+            double half = (least + most) / 2;
+            points[point] = points[point] with { Lean = half };
+            if (Folds(made with { Points = points.ToArray() })) most = half; else least = half;
         }
-        return made;
+        points[point] = points[point] with { Lean = least };
+        return made with { Points = points.ToArray() };
     }
 
-    /// <summary>
-    /// The same wall on another curve. Its points keep their share of the length, and lean less where the new curve is too tight. After
-    /// a pull of the foot, the points added there stay where the pull put them.
-    /// </summary>
-    public static LandLine Refit(LandLine line, Plan plan, Func<double, double>? pull = null, double dx = 0, double dy = 0)
+    /// <summary>The same wall on another curve. Its points keep their share of the length, and lean less where the new curve is too tight.</summary>
+    public static LandLine Refit(LandLine line, Plan plan)
     {
         double by = plan.Length / line.Plan.Length;
-        var made = line with { Plan = plan, Points = line.Points.Select(p => p with { S = p.S * by }).ToArray(), Feet = line.Feet.Select(Foot).ToArray() };
+        var made = line with { Plan = plan, Points = line.Points.Select(p => p with { S = p.S * by }).ToArray() };
         for (int k = 0; k < 40 && made.Leans && Folds(made); k++) made = made with { Points = made.Points.Select(p => p with { Lean = p.Lean * 0.85 }).ToArray() };
         return made;
-
-        double Foot(double s)
-        {
-            if (pull == null) return s * by;
-            var (x, y) = line.Plan.At(s); double w = pull(s);
-            return plan.Nearest(x + w * dx, y + w * dy).S;
-        }
     }
 
     /// <summary>Where the foot of a wall can be pulled in plan, in feet along it: its ends, and between the points that every top starts with.</summary>
-    public static double[] FootStations(Plan plan) => new[] { 0, 0.185, 0.395, 0.605, 0.815, 1 }.Select(t => t * plan.Length).ToArray();
-
-    /// <summary>The same with the points added to the foot, each of which takes the place of one it stands very close to.</summary>
-    public static double[] FootStations(LandLine line)
-    {
-        double gap = FootGap * line.Plan.Length;
-        var all = FootStations(line.Plan);
-        if (line.Feet.Count == 0) return all;
-        return all.Where((s, k) => k == 0 || k == all.Length - 1 || line.Feet.All(f => Math.Abs(f - s) >= gap)).Concat(line.Feet).OrderBy(s => s).ToArray();
-    }
-
-    /// <summary>The closest that points on the foot are set, as a share of the length.</summary>
-    const double FootGap = 0.03;
-
-    /// <summary>Whether there is room for one more point on the foot.</summary>
-    public static bool FootFits(LandLine line, double s) => FootStations(line).All(f => Math.Abs(f - s) >= FootGap * line.Plan.Length);
+    public static double[] FootStations(Plan plan) => FootShares.Select(t => t * plan.Length).ToArray();
+    internal static readonly double[] FootShares = { 0, 0.185, 0.395, 0.605, 0.815, 1 };
 
     static bool Folds(LandLine line)
     {
         var lean = Curve(line, p => p.Lean, _ => 0);
         const int n = 400;
         (double X, double Y) a = default, b = default;
+        var further = new (double X, double Y)[n + 1];
         for (int k = 0; k <= n; k++)
         {
             double s = line.Plan.Length * k / n;
@@ -179,8 +165,9 @@ public sealed class Lines
                 if ((q.X - b.X) * dx + (q.Y - b.Y) * dy < 0.25 * (dx * dx + dy * dy)) return true;
             }
             (a, b) = (p, q);
+            further[k] = (p.X + l / 0.75 * m.X, p.Y + l / 0.75 * m.Y);
         }
-        return false;
+        return new Plan(further).Crosses();         // two parts that lean towards each other keep a quarter of the room between them
     }
 
     // ---- changing the ground ----
@@ -472,13 +459,12 @@ public sealed class Lines
     {
         var near = NodesAround(line.Plan);
         double length = line.Plan.Length, gap = length / Coarse;
-        var px = new float[Coarse + 1]; var py = new float[Coarse + 1]; var over = new float[Coarse + 1]; var lx = new float[Coarse + 1]; var ly = new float[Coarse + 1];
+        var px = new float[Coarse + 1]; var py = new float[Coarse + 1]; var over = new float[Coarse + 1];
         double most = 0, mostLean = 0;
         for (int k = 0; k <= Coarse; k++)
         {
-            double s = length * k / Coarse, l = shape.Lean(s) * line.Side;
-            var p = line.Plan.At(s); var m = line.Plan.Normal(s);
-            (px[k], py[k], over[k], lx[k], ly[k]) = ((float)p.X, (float)p.Y, (float)shape.Above(s), (float)(l * m.X), (float)(l * m.Y));
+            double s = length * k / Coarse; var p = line.Plan.At(s);
+            (px[k], py[k], over[k]) = ((float)p.X, (float)p.Y, (float)shape.Above(s));
         }
         for (int k = 0; k < Fine; k++) { most = Math.Max(most, Math.Abs(shape.Over[k])); mostLean = Math.Max(mostLean, Math.Abs(shape.Leans[k])); }
         double reach = Math.Min(Reach, Math.Max(6 + 3 * most, 2 + 8 * mostLean));
@@ -494,36 +480,68 @@ public sealed class Lines
                 int node = near.Node[n];
                 float x = (float)(_g.OriginX + node % _g.Nx * _g.Cell), y = (float)(_g.OriginY + node / _g.Nx * _g.Cell);
                 // Close to the wall its exact shape counts, farther off an average that leaves no creases inside a bend.
-                float sum = 0, h = 0, ax = 0, ay = 0;
+                float sum = 0, h = 0;
                 {
                     var vx = MemoryMarshal.Cast<float, Vector<float>>(px); var vy = MemoryMarshal.Cast<float, Vector<float>>(py); var vo = MemoryMarshal.Cast<float, Vector<float>>(over);
-                    var vlx = MemoryMarshal.Cast<float, Vector<float>>(lx); var vly = MemoryMarshal.Cast<float, Vector<float>>(ly);
-                    Vector<float> ws = default, hs = default, xs = default, ys = default, x8 = new(x), y8 = new(y), s8 = new(soft);
+                    Vector<float> ws = default, hs = default, x8 = new(x), y8 = new(y), s8 = new(soft);
                     for (int k = 0; k < vx.Length; k++)
                     {
                         var ex = x8 - vx[k]; var ey = y8 - vy[k]; var q = ex * ex + ey * ey + s8; var w = Vector<float>.One / (q * q);
-                        ws += w; hs += w * vo[k]; xs += w * vlx[k]; ys += w * vly[k];
+                        ws += w; hs += w * vo[k];
                     }
-                    (sum, h, ax, ay) = (Vector.Sum(ws), Vector.Sum(hs), Vector.Sum(xs), Vector.Sum(ys));
+                    (sum, h) = (Vector.Sum(ws), Vector.Sum(hs));
                 }
-                h /= sum; ax /= sum; ay /= sum;
+                h /= sum;
                 double mix = Ease(d / (3 * gap));
                 // Seen from the whole wall, distance has no jump on the line where two of its parts are equally near.
                 d = (float)(d * (1 - mix) + mix * Math.Cbrt(Math.PI / 2 / (gap * sum)));
-                if (mix < 1)
-                {
-                    double s = near.S[n];
-                    h = (float)(h * mix + (1 - mix) * shape.Above(s));
-                    if (_g.Dx != null)
-                    {
-                        var m = line.Plan.Normal(s); double l = shape.Lean(s) * line.Side;
-                        ax = (float)(ax * mix + (1 - mix) * l * m.X); ay = (float)(ay * mix + (1 - mix) * l * m.Y);
-                    }
-                }
+                if (mix < 1) h = (float)(h * mix + (1 - mix) * shape.Above(near.S[n]));
                 _g.Z[node] += (float)(side * h * (1 - Ease(d / Width(h))));
-                if (_g.Dx == null) continue;
-                double f = side * (1 - Ease(d / (2 + 4 * Math.Sqrt(ax * ax + ay * ay))));
-                _g.Dx[node] += (float)(f * ax); _g.Dy![node] += (float)(f * ay);
+            }
+        });
+        if (_g.Dx != null && mostLean > 0) LeanAlong(line, shape, near, mostLean);
+    }
+
+    // The earth behind a leaning wall moves back with its top. Between two parts of a bent wall that lean towards each other it is pressed
+    // together evenly, so that it folds no sooner than they meet: that takes the average of the leans, each weighed by one over its distance squared.
+    void LeanAlong(LandLine line, WallShape shape, Around near, double mostLean)
+    {
+        double length = line.Plan.Length;
+        int wide = Vector<float>.Count, count = (int)(Math.Clamp(length / 0.5, 80, 1200) / wide + 1) * wide;
+        double gap = length / (count - 1);
+        var px = new float[count]; var py = new float[count]; var lx = new float[count]; var ly = new float[count];
+        for (int k = 0; k < count; k++)
+        {
+            double s = gap * k, l = shape.Lean(s) * line.Side; var p = line.Plan.At(s); var m = line.Plan.Normal(s);
+            (px[k], py[k], lx[k], ly[k]) = ((float)p.X, (float)p.Y, (float)(l * m.X), (float)(l * m.Y));
+        }
+        float soft = (float)(gap * gap);
+        double far = Math.Min(Reach, 2 + 4 * mostLean);
+        Parallel.For(0, near.Node.Length / 2048 + 1, part =>
+        {
+            var vx = MemoryMarshal.Cast<float, Vector<float>>(px); var vy = MemoryMarshal.Cast<float, Vector<float>>(py);
+            var vlx = MemoryMarshal.Cast<float, Vector<float>>(lx); var vly = MemoryMarshal.Cast<float, Vector<float>>(ly);
+            for (int n = part * 2048; n < Math.Min(near.Node.Length, (part + 1) * 2048); n++)
+            {
+                double side = near.Side[n] * line.Side, d = near.Distance[n];
+                if (side <= 0 || d >= far) continue;
+                int node = near.Node[n];
+                Vector<float> ws = default, xs = default, ys = default, s8 = new(soft);
+                var x8 = new Vector<float>((float)(_g.OriginX + node % _g.Nx * _g.Cell)); var y8 = new Vector<float>((float)(_g.OriginY + node / _g.Nx * _g.Cell));
+                for (int k = 0; k < vx.Length; k++)
+                {
+                    var ex = x8 - vx[k]; var ey = y8 - vy[k]; var w = Vector<float>.One / (ex * ex + ey * ey + s8);
+                    ws += w; xs += w * vlx[k]; ys += w * vly[k];
+                }
+                // The nearest point of the wall makes up for what the samples miss, so that the earth meets the wall exactly.
+                d += 1e-6;
+                double own = Math.PI / gap * (1 / d - 1 / Math.Sqrt(d * d + soft)), sum = Vector.Sum(ws);
+                // Beside a straight wall the weights add up to pi / gap / d. More of them means that the wall goes around this place: there the move fades later.
+                double around = Math.Max(0, (sum + own) * gap * d / Math.PI - 1);
+                own *= 1 + soft / (d * d); sum += own;
+                var m = line.Plan.Normal(near.S[n]); double l = shape.Lean(near.S[n]) * line.Side;
+                double f = side / sum * (1 - Ease(d / far / (1 + 4 * around))) * (1 - Ease((d / far - 0.6) / 0.4));
+                _g.Dx![node] += (float)(f * (Vector.Sum(xs) + own * l * m.X)); _g.Dy![node] += (float)(f * (Vector.Sum(ys) + own * l * m.Y));
             }
         });
     }
