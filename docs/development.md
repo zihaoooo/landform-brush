@@ -100,8 +100,9 @@ Tried in Rhino 8.38 for Windows with real mouse and keyboard input:
   and reopening in the same session; Rhino's Polyline started with Line in hand and the return after it; a selected curve that rises and falls.
 - Version 0.6, by the same script: a wall and a platform with straight sides and rounded corners; the radius changed on a selected line, with undo;
   a corner added, pulled and deleted; a pulled point on the foot deleted, which brings the first curve back, with undo; the lean of a wall in
-  hairpins with a radius of 4 and 12 ft, which stops at three quarters of the radius with its note and leaves no hole in the ground. When only
-  one arm of a narrow hairpin leans strongly near its open end, a few triangles of the ground past that end still overlap.
+  hairpins with a radius of 4 and 12 ft, which stops at three quarters of the radius with its note and leaves no hole in the ground. Known
+  gap, measured in the core library: when one arm of a narrow hairpin leans strongly across the other, near its open end, some of the ground
+  between and past the arms still overlaps. At worst it was 44 sq ft, with a lean of 18 ft across a gap of 24.
 - Gentler and flat slopes, every Detail level before the first stroke, and a change of Detail after one.
 - An existing mesh, a trimmed surface with a curved outline, 2 ft contour curves, and a mesh at survey coordinates near
   900,000 ft, each brushed, and all but the plain mesh saved, reopened and brushed on. Rhino's undo brings the original back.

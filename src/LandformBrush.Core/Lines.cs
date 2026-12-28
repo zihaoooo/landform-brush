@@ -121,9 +121,10 @@ public sealed class Lines
         var points = line.Points.ToArray();
         points[point] = points[point] with { Height = height, Lean = height == null ? 0 : lean };
         var made = line with { Points = points, Side = points.Any(p => p.Moved) ? side : 0 };
-        if (!made.Leans || !Folds(made)) return made;
+        double stood = line.Points[point].Lean;     // a point never loses the lean it has, as when only its height changes
+        if (!made.Leans || points[point].Lean <= stood || !Folds(made)) return made;
         // The top may not fold over itself: find the furthest lean at which it still runs the same way as the foot.
-        double least = 0, most = points[point].Lean;
+        double least = stood, most = points[point].Lean;
         for (int k = 0; k < 9; k++)
         {
             double half = (least + most) / 2;

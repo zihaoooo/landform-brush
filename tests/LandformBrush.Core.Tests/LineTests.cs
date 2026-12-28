@@ -142,8 +142,32 @@ public class LineTests
         line = Put(l, l.Move(line, 2, l.Top(line, line.Points[2].S).Z + 8, 19));
         Assert.True(line.Points[2].Lean > 0.72 * neck);
         if (radius == neck) Assert.Equal(0.75 * radius, line.Points[2].Lean, 0.03 * radius);
-        Assert.InRange(TurnedOver(g), 0, whole ? 10 : 0);         // a few remain at the open mouth, past the ends of the wall
+        Assert.InRange(TurnedOver(g), 0, whole ? 10 : 0);         // a few remain where both arms lean strongly near their open ends
         Assert.False(new Plan(Enumerable.Range(0, 400).Select(k => { var q = l.Top(line, line.Plan.Length * k / 399); return (q.X, q.Y); })).Crosses());
+    }
+
+    [Fact]
+    public void A_wall_at_its_limit_keeps_its_leans_while_its_top_is_raised()
+    {
+        var (_, l) = Site();
+        var line = Fix(l, new Corners(new[] { (190.0, 66.0), (90, 66), (90, 78), (190, 78) }, 6, false).Plan());
+        line = Put(l, l.Move(line, 2, l.Top(line, line.Points[2].S).Z + 8, 19));
+        double most = line.Points[2].Lean;
+        foreach (double share in new[] { 0.36, 0.44, 0.47, 0.53, 0.58, 0.66 })
+        {
+            double s = share * line.Plan.Length; var top = l.Top(line, s); var foot = line.Plan.At(s);
+            double lean = Math.Sqrt((top.X - foot.X) * (top.X - foot.X) + (top.Y - foot.Y) * (top.Y - foot.Y));
+            line = Put(l, line with { Points = line.Points.Append(new WallPoint(s, top.Z, lean, true)).OrderBy(p => p.S).ToArray() });
+            line = Put(l, LinesText.Read(LinesText.Write(new[] { line }))[0]);
+            for (int k = 0; k < line.Points.Count; k++)
+            {
+                var was = line.Points[k];
+                if (!was.Moved) continue;
+                Assert.Equal(was.Lean, l.Move(line, k, was.Height + 2, was.Lean).Points[k].Lean, 9);
+                Assert.True(l.Move(line, k, was.Height, was.Lean + 0.5).Points[k].Lean >= was.Lean);
+            }
+        }
+        Assert.Equal(most, line.Points.Max(p => p.Lean), 9);
     }
 
     [Fact]
