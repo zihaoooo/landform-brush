@@ -69,8 +69,8 @@ the wall itself: click it, and its two lines appear, the orange top and the teal
 | Move the wall in plan | Drag a square on its foot. The wall keeps its elevations, the earth against it comes along, and your curve in the document moves along when you finish |
 | Raise or lower the top | Drag a round point on the top up or down, in Perspective. The earth behind follows |
 | Lean the wall back | Drag a point back from the foot, up to 20 ft. In the Top view every drag leans |
-| Add a point | Click the orange top of the selected wall between two points. A point shows under the pointer where it will go. Zoom in when the points stand close together |
-| Let a point go | Click it, then **Let go** in the bar or Delete. It follows the earth again. A point you added is taken away |
+| Add a point | Click the selected wall between two points: its orange top for a point that shapes the height, its teal foot for one that bends the wall in plan. A point shows under the pointer where it will go. Zoom in when the points stand close together. Where the two lines lie on each other, a click in the Top view goes to the foot, and in any other view to the top |
+| Let a point go | Click it, then **Let go** in the bar or Delete. It follows the earth again. A point you added is taken away; the wall keeps its course when that point was on the foot |
 | Shape another line | Click it. Click empty ground or press Esc to select nothing |
 | Lift or tilt a platform in the Top view | Drag its points up the screen. **Level it** in the bar takes the tilt away |
 | Take a line out of the ground | Select it and click **Remove** in the bar. The ground under it comes back, and a curve that was in the document stays there |

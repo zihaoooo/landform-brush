@@ -94,7 +94,8 @@ Tried in Rhino 8.38 for Windows with real mouse and keyboard input:
 - Version 0.6, driven by a script in Rhino that sends mouse and key messages to the window, in a millimeter document: drawing a wall and a
   platform in the Perspective view and a wall in Top; ending with Enter, a double-click, Done and a change of tool; taking back points; Esc; a drag as
   a straight line; a curve that crosses another; undo and redo of a drawn wall; a change of Detail before finishing; the drawn curves in the
-  document; adding a point to a wall; Rhino's Polyline started with Line in hand and the return after it; a selected curve that rises and falls.
+  document; adding a point to the top of a wall, and to its foot in the Perspective and Top views, with a drag, undo, redo, Delete, a locked curve
+  and reopening in the same session; Rhino's Polyline started with Line in hand and the return after it; a selected curve that rises and falls.
 - Gentler and flat slopes, every Detail level before the first stroke, and a change of Detail after one.
 - An existing mesh, a trimmed surface with a curved outline, 2 ft contour curves, and a mesh at survey coordinates near
   900,000 ft, each brushed, and all but the plain mesh saved, reopened and brushed on. Rhino's undo brings the original back.

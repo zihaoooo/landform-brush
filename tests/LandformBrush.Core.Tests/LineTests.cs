@@ -176,6 +176,31 @@ public class LineTests
     }
 
     [Fact]
+    public void A_point_added_to_the_foot_bends_the_wall_there_and_is_saved()
+    {
+        var (_, l) = Site();
+        var line = Shaped(l, 4);
+        double len = line.Plan.Length;
+        Assert.False(Lines.FootFits(line, 0.4 * len));
+        foreach (double share in new[] { 0.05, 0.23, 0.3, 0.5, 0.95 })
+        {
+            Assert.True(Lines.FootFits(line, share * len));
+            var more = line with { Feet = new[] { share * len } };
+            var at = Lines.FootStations(more); int k = Array.IndexOf(at, share * len);
+            Assert.Equal(7, at.Length);
+            var pull = Plan.Pull(at, k);
+            for (int m = 0; m < at.Length; m++) Assert.Equal(m == k ? 1 : 0, pull(at[m]), 9);
+            for (double s = 0; s < len; s++) Assert.InRange(pull(s), -0.31, 1.21);
+            var plan = line.Plan.Bent(pull, 2, -3); var (x, y) = line.Plan.At(share * len);
+            var made = Lines.Refit(more, plan, pull, 2, -3);
+            var (u, v) = plan.At(made.Feet[0]);
+            Assert.Equal(x + 2, u, 0.05); Assert.Equal(y - 3, v, 0.05);
+            Assert.Equal(made.Feet, LinesText.Read(LinesText.Write(new[] { made }))[0].Feet);
+        }
+        Assert.Empty(LinesText.Read(LinesText.Write(new[] { line }))[0].Feet);
+    }
+
+    [Fact]
     public void A_wall_keeps_its_top_when_its_foot_is_pulled_and_its_undo_brings_both_back()
     {
         var (g, l) = Site();

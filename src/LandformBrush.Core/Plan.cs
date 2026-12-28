@@ -198,7 +198,8 @@ public sealed class Plan
 
     /// <summary>
     /// How much of a pull at one station reaches the rest of a curve: 1 there, 0 at every other station, along the smoothest curve
-    /// between them, so that a pulled line bends like a thin rod.
+    /// between them, so that a pulled line bends like a thin rod. Where stations stand so unevenly that the rod would swing far out on
+    /// the other side, the pull fades out at the two stations beside it instead.
     /// </summary>
     public static Func<double, double> Pull(IReadOnlyList<double> stations, int pulled)
     {
@@ -213,13 +214,22 @@ public sealed class Plan
             m[k] = (6 * ((y[k + 1] - y[k]) / b - (y[k] - y[k - 1]) / a) - a * m[k - 1]) / w;
         }
         for (int k = n - 2; k > 0; k--) m[k] -= c[k] * m[k + 1];
-        return s =>
+        double Rod(double s)
         {
             int k = 0;
             while (k < n - 2 && s > stations[k + 1]) k++;
             double h = stations[k + 1] - stations[k], b = Math.Clamp((s - stations[k]) / h, 0, 1), a = 1 - b;
             return a * y[k] + b * y[k + 1] + ((a * a * a - a) * m[k] + (b * b * b - b) * m[k + 1]) * h * h / 6;
-        };
+        }
+        double Near(double s)
+        {
+            int to = s < stations[pulled] ? pulled - 1 : pulled + 1;
+            if (to < 0 || to == n) return 1;
+            double t = Math.Clamp((s - stations[to]) / (stations[pulled] - stations[to]), 0, 1);
+            return t * t * t * (t * (6 * t - 15) + 10);
+        }
+        bool swings = Enumerable.Range(0, 201).Select(k => Rod(stations[0] + (stations[n - 1] - stations[0]) * k / 200)).Any(w => w < -0.3 || w > 1.2);
+        return swings ? Near : Rod;
     }
 
     /// <summary>The curve with one of its stations pulled by a distance.</summary>

@@ -28,6 +28,8 @@ public sealed record LandLine(string Id, Plan Plan)
     /// <summary>The side whose edge the points shape: 1 left, -1 right, 0 while no point has been moved.</summary>
     public int Side { get; init; }
     public IReadOnlyList<WallPoint> Points { get; init; } = Array.Empty<WallPoint>();
+    /// <summary>Points the user added to the foot, in feet along the line.</summary>
+    public IReadOnlyList<double> Feet { get; init; } = Array.Empty<double>();
 
     public bool Closed => Plan.Closed;
     public bool Shaped => !Closed && Side != 0 && Points.Any(p => p.Moved);
@@ -123,17 +125,42 @@ public sealed class Lines
         return made;
     }
 
-    /// <summary>The same wall on another curve. Its points keep their share of the length, and lean less where the new curve is too tight.</summary>
-    public static LandLine Refit(LandLine line, Plan plan)
+    /// <summary>
+    /// The same wall on another curve. Its points keep their share of the length, and lean less where the new curve is too tight. After
+    /// a pull of the foot, the points added there stay where the pull put them.
+    /// </summary>
+    public static LandLine Refit(LandLine line, Plan plan, Func<double, double>? pull = null, double dx = 0, double dy = 0)
     {
         double by = plan.Length / line.Plan.Length;
-        var made = line with { Plan = plan, Points = line.Points.Select(p => p with { S = p.S * by }).ToArray() };
+        var made = line with { Plan = plan, Points = line.Points.Select(p => p with { S = p.S * by }).ToArray(), Feet = line.Feet.Select(Foot).ToArray() };
         for (int k = 0; k < 40 && made.Leans && Folds(made); k++) made = made with { Points = made.Points.Select(p => p with { Lean = p.Lean * 0.85 }).ToArray() };
         return made;
+
+        double Foot(double s)
+        {
+            if (pull == null) return s * by;
+            var (x, y) = line.Plan.At(s); double w = pull(s);
+            return plan.Nearest(x + w * dx, y + w * dy).S;
+        }
     }
 
     /// <summary>Where the foot of a wall can be pulled in plan, in feet along it: its ends, and between the points that every top starts with.</summary>
     public static double[] FootStations(Plan plan) => new[] { 0, 0.185, 0.395, 0.605, 0.815, 1 }.Select(t => t * plan.Length).ToArray();
+
+    /// <summary>The same with the points added to the foot, each of which takes the place of one it stands very close to.</summary>
+    public static double[] FootStations(LandLine line)
+    {
+        double gap = FootGap * line.Plan.Length;
+        var all = FootStations(line.Plan);
+        if (line.Feet.Count == 0) return all;
+        return all.Where((s, k) => k == 0 || k == all.Length - 1 || line.Feet.All(f => Math.Abs(f - s) >= gap)).Concat(line.Feet).OrderBy(s => s).ToArray();
+    }
+
+    /// <summary>The closest that points on the foot are set, as a share of the length.</summary>
+    const double FootGap = 0.03;
+
+    /// <summary>Whether there is room for one more point on the foot.</summary>
+    public static bool FootFits(LandLine line, double s) => FootStations(line).All(f => Math.Abs(f - s) >= FootGap * line.Plan.Length);
 
     static bool Folds(LandLine line)
     {
