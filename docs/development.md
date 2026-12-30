@@ -117,7 +117,9 @@ Untested:
 - A real survey with gaps, stray curves and noise. One studio site model has been read and brushed.
 - Orbiting and zooming by drag while the command runs, and Esc in the middle of a drag.
 - Opening a ground saved by a version before 0.4.
-- Rhino 9, Rhino for Mac, and Rhino 8 versions older than 8.38.
+- Rhino 8 versions older than 8.38.
+- Rhino 9. The source of 0.6.0 compiles unchanged against RhinoCommon 9.2 and .NET 10, without errors or warnings; the published package has not been run there.
+- Rhino for Mac. The key hook in `BrushKeys.cs` is for Windows only. From reading the code, Esc with Line in hand ends the whole command on a Mac.
 - A student laptop, a pen, a high-resolution screen, and other plugins running at the same time.
 
 ## Release
@@ -131,4 +133,6 @@ Untested:
 ```
 
 For the Mac, `build.ps1 -Platform mac` packs the same plugin into `dist\landform-brush-<version>-rh8_0-mac.yak`, with a note in its description that
-it is untested there. Push both under the same version.
+it is untested there. One version holds a package for each platform, so push both under the same number. Each build empties `dist\`, so push the
+Windows package before building the one for the Mac. The Package Manager kept the description of the package pushed first, so the note did not show
+for 0.6.0; the README and the project page carry it.
