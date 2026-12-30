@@ -127,5 +127,8 @@ Untested:
 3. Publish, signed in with the Rhino account that owns the package (`Yak.exe login`):
 
 ```powershell
-& "C:\Program Files\Rhino 8\System\Yak.exe" push dist\landform-brush-0.6.0-rh8_0-win.yak
+& "C:\Program Files\Rhino 8\System\Yak.exe" push dist\landform-brush-<version>-rh8_0-win.yak
 ```
+
+For the Mac, `build.ps1 -Platform mac` packs the same plugin into `dist\landform-brush-<version>-rh8_0-mac.yak`, with a note in its description that
+it is untested there. Push both under the same version.

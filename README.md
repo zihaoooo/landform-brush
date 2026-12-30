@@ -14,13 +14,15 @@ architecture at the City College of New York.
 
 ## Install
 
-You need Rhino 8 for Windows.
+You need Rhino 8. The plugin is made and tested on Windows; for a Mac, read the note below.
 
 Type `PackageManager`, search for `landform`, choose **landform-brush** and click **Install**. Then restart Rhino.
 Updates and removal are in the same window.
 
-**Mac:** the published package is for Windows until someone has tried the plugin on a Mac. To try it there, build a package with
-`--platform mac` in `build.ps1`, as [docs/development.md](docs/development.md) describes.
+**Mac:** someone wished for a Mac version, so the Mac package is the Windows version with the Mac door unlocked, and nothing else changed.
+We have no Mac to test it on and, honestly, we are a little lazy, so there is no promise that it works. Save your file first. The keyboard
+shortcuts are Windows only: use the bar and the options on the command line, `Undo` and `Delete` among them. If you try it, tell us how it
+went in the [issues](https://github.com/zihaoooo/landform-brush/issues).
 
 ## First stroke
 
