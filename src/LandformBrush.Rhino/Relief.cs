@@ -1,4 +1,7 @@
+using System.Buffers.Binary;
 using System.Drawing;
+using System.IO.Compression;
+using System.Text;
 using LandformBrush.Core;
 using Rhino.Display;
 using Rhino.Geometry;
@@ -30,23 +33,58 @@ static class Relief
         var (grade, paved) = SlopeAt(v);
         if (paved) return Mix((104, 101, 96), (255, 253, 248), s);
         double t = (0.02 + 0.68 * Math.Clamp((grade - 0.08) / 0.6, 0, 1)) / 0.7;
-        return Mix(Mix3((78, 72, 58), (84, 60, 44), t), Mix3((250, 244, 230), (238, 208, 174), t), s);
+        return Mix(Mix((78, 72, 58), (84, 60, 44), t), Mix((250, 244, 230), (238, 208, 174), t), s);
     }));
     static readonly Lazy<DisplayMaterial> _stone = new(() => Ramp("wall", Tones, 4, (s, _) => Mix((84, 82, 80), (246, 244, 238), s)));
 
-    static (double R, double G, double B) Mix3((double R, double G, double B) a, (double R, double G, double B) b, double t) => (a.R + (b.R - a.R) * t, a.G + (b.G - a.G) * t, a.B + (b.B - a.B) * t);
-    static Eto.Drawing.Color Mix((double, double, double) a, (double, double, double) b, double t) { var (r, g, l) = Mix3(a, b, t); return Eto.Drawing.Color.FromArgb((int)r, (int)g, (int)l); }
+    static (double R, double G, double B) Mix((double R, double G, double B) a, (double R, double G, double B) b, double t) => (a.R + (b.R - a.R) * t, a.G + (b.G - a.G) * t, a.B + (b.B - a.B) * t);
 
-    static DisplayMaterial Ramp(string name, int wide, int high, Func<double, double, Eto.Drawing.Color> tone)
+    static DisplayMaterial Ramp(string name, int wide, int high, Func<double, double, (double R, double G, double B)> tone)
     {
-        using var ramp = new Eto.Drawing.Bitmap(wide, high, Eto.Drawing.PixelFormat.Format32bppRgba);
-        for (int y = 0; y < high; y++) for (int x = 0; x < wide; x++) ramp.SetPixel(x, y, tone(x / (wide - 1.0), 1 - (y + 0.5) / high));
+        // The picture is written byte by byte: setting its pixels through a bitmap takes seconds.
+        var pixels = new byte[high * (1 + 3 * wide)]; int at = 0;
+        for (int y = 0; y < high; y++)
+        {
+            pixels[at++] = 0;                       // every row of a PNG begins with its filter: none
+            for (int x = 0; x < wide; x++)
+            {
+                var (r, g, b) = tone(x / (wide - 1.0), 1 - (y + 0.5) / high);
+                pixels[at++] = (byte)r; pixels[at++] = (byte)g; pixels[at++] = (byte)b;
+            }
+        }
         string file = Path.Combine(Path.GetTempPath(), $"landform-brush-{name}-{Environment.ProcessId}.png");
-        ramp.Save(file, Eto.Drawing.ImageFormat.Png);
+        File.WriteAllBytes(file, Png(wide, high, pixels));
         _files.Add(file);
         var m = new DisplayMaterial(Color.White) { IsTwoSided = true };
         m.SetBitmapTexture(file, true);
         return m;
+    }
+
+    /// <summary>A PNG file from rows of red, green and blue bytes, each row with a zero in front.</summary>
+    static byte[] Png(int wide, int high, byte[] rows)
+    {
+        using var file = new MemoryStream();
+        file.Write(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 });
+        var head = new byte[13];
+        BinaryPrimitives.WriteInt32BigEndian(head, wide); BinaryPrimitives.WriteInt32BigEndian(head.AsSpan(4), high);
+        head[8] = 8; head[9] = 2;                   // 8 bits each for red, green and blue
+        Chunk("IHDR", head);
+        using var packed = new MemoryStream();
+        using (var zip = new ZLibStream(packed, CompressionLevel.Fastest, true)) zip.Write(rows);
+        Chunk("IDAT", packed.ToArray());
+        Chunk("IEND", Array.Empty<byte>());
+        return file.ToArray();
+
+        void Chunk(string kind, byte[] data)
+        {
+            var part = Encoding.ASCII.GetBytes(kind).Concat(data).ToArray();
+            uint crc = uint.MaxValue;
+            foreach (byte b in part) { crc ^= b; for (int k = 0; k < 8; k++) crc = (crc & 1) != 0 ? crc >> 1 ^ 0xEDB88320 : crc >> 1; }
+            var number = new byte[4];
+            BinaryPrimitives.WriteInt32BigEndian(number, data.Length); file.Write(number);
+            file.Write(part);
+            BinaryPrimitives.WriteUInt32BigEndian(number, ~crc); file.Write(number);
+        }
     }
 
     // Rhino reads the textures from files, which go when it closes.
