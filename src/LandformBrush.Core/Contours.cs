@@ -25,6 +25,7 @@ public static class Contours
     [ThreadStatic] static Dictionary<End, int>? _starts;
     [ThreadStatic] static HashSet<End>? _hasBefore;
     [ThreadStatic] static List<Vec3>? _points;
+    [ThreadStatic] static float[]? _levels;
 
     readonly record struct Segment(End A, End B, Vec3 Pa, Vec3 Pb);
 
@@ -38,10 +39,21 @@ public static class Contours
         segments.Clear();
         var h = ground.Z; var br = ground.Breaks;
         float inv = (float)(1 / ground.Interval);
+        // The step between contours that each node stands on, for the row of nodes below the cells and the one above.
+        int wide = region.I1 - region.I0 + 1;
+        if (_levels == null || _levels.Length < 2 * wide) _levels = new float[2 * wide];
+        var low = _levels.AsSpan(0, wide); var high = _levels.AsSpan(wide, wide);
+        void Steps(int j, Span<float> to) { int first = j * ground.Nx + region.I0; for (int n = 0; n < to.Length; n++) to[n] = MathF.Floor((h[first + n] + Slack) * inv); }
+        Steps(region.J0, high);
         for (int j = region.J0; j < region.J1; j++)
+        {
+            var was = low; low = high; high = was;
+            Steps(j + 1, high);
             for (int i = region.I0; i < region.I1; i++)
             {
-                int k = j * ground.Nx + i;
+                int k = j * ground.Nx + i, n = i - region.I0;
+                float step = low[n];
+                if (step == low[n + 1] && step == high[n] && step == high[n + 1] && br?.IsCut(k) != true) continue;
                 if (ground.IsMissing(k)) continue;
                 if (br != null && br.IsCut(k))
                 {
@@ -49,12 +61,10 @@ public static class Contours
                     for (int m = 0; m < t.Count; m += 3) Cut(At(t[m]), At(t[m + 1]), At(t[m + 2]));
                     continue;
                 }
-                float a = h[k], b = h[k + 1], c = h[k + ground.Nx + 1], d = h[k + ground.Nx];
-                float lo = Math.Min(Math.Min(a, b), Math.Min(c, d)), hi = Math.Max(Math.Max(a, b), Math.Max(c, d));
-                if (MathF.Floor((lo + Slack) * inv) == MathF.Floor((hi + Slack) * inv)) continue;
                 var va = At(k); var vb = At(k + 1); var vc = At(k + ground.Nx + 1); var vd = At(k + ground.Nx);
                 Cut(va, vb, vc); Cut(va, vc, vd);
             }
+        }
         return Join(segments, (float)tolerance);
 
         void Cut((int Id, Vec3 P) a, (int Id, Vec3 P) b, (int Id, Vec3 P) c) => Contours.Cut(segments, ground.Interval, a, b, c);

@@ -64,11 +64,11 @@ static class GroundStore
         for (int k = 0; k < count; k++) g.H[k] = (float)(v[k].Z / s);
         var lines = o.Attributes.GetUserString(LinesKey) is { } text ? LinesText.Read(text) : new();
         // Platforms and shaped walls stand over the soft ground, by the first texture coordinate of each node.
-        if (lines.Count > 0 && mesh.TextureCoordinates.Count == v.Length)
-            for (int k = 0; k < count; k++) g.H[k] -= mesh.TextureCoordinates[k].X;
+        var above = lines.Count > 0 ? Meshes.Texture(mesh) : Array.Empty<Point2f>();
+        if (above.Length == v.Length) for (int k = 0; k < count; k++) g.H[k] -= above[k].X;
         var filled = new bool[count];
         var pieces = new HashSet<(int, int, int)>();
-        foreach (var f in mesh.Faces) if (f.IsQuad) filled[f.A] = true; else pieces.Add((f.A, f.B, f.C));
+        foreach (var f in Meshes.Faces(mesh)) if (f.IsQuad) filled[f.A] = true; else pieces.Add((f.A, f.B, f.C));
         var cut = lines.Count > 0 ? new Breaks(g, lines.Select(l => l.Plan.Points)) : null;
         bool same = cut != null && v.Length == count + cut.Vertices.Count;      // the lines cut the ground as they did when it was saved
         bool Gap(int i, int j)
@@ -131,12 +131,8 @@ static class GroundStore
             for (int k = 0; k < count; k++)
                 if (br.IsCut(k) && !g.IsMissing(k)) { var t = br.Triangles(k); for (int n = 0; n < t.Count; n += 3) pieces.Add(new(t[n], t[n + 1], t[n + 2])); }
         }
-        var mesh = new Mesh();
-        mesh.Vertices.AddVertices(points);
-        mesh.Vertices.UseDoublePrecisionVertices = offset.Length > Far;        // after the points, which turn it on; saving takes three times as long with it
-        mesh.Normals.AddRange(normals);
-        mesh.Faces.AddFaces(g.Missing == null && g.Breaks == null ? faces : faces.Where(f => !g.IsMissing(f.A) && g.Breaks?.IsCut(f.A) != true));
-        mesh.Faces.AddFaces(pieces);
+        if (g.Missing != null || g.Breaks != null) faces = faces.Where(f => !g.IsMissing(f.A) && g.Breaks?.IsCut(f.A) != true).Concat(pieces).ToArray();
+        var mesh = Meshes.Make(points, normals, faces, exact: offset.Length > Far);        // saving takes three times as long in double precision
         if (over != null) mesh.TextureCoordinates.SetTextureCoordinates(over);
 
         int parent = Layer(doc, "Landform", Guid.Empty, System.Drawing.Color.Black);
@@ -264,7 +260,7 @@ sealed class StoredGroundDisplay : DisplayConduit
         if (GroundStore.IsWall(o)) for (int k = 0; k < tones.Length; k++) tones[k] = Relief.WallTone(mesh.Normals[k]);
         else
         {
-            var normals = mesh.Normals.ToArray(); var shade = mesh.TextureCoordinates.Count == tones.Length ? mesh.TextureCoordinates.ToArray() : null;
+            var normals = Meshes.Normals(mesh); var shade = mesh.TextureCoordinates.Count == tones.Length ? Meshes.Texture(mesh) : null;
             var (nx, ny, cell, z) = shade == null ? GroundStore.Grid(o, mesh) : default;
             Parallel.For(0, tones.Length, k =>
             {

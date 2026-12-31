@@ -31,7 +31,7 @@ sealed record WallMesh(Mesh Mesh, Line[] Edges, Line[] Thin, Line[] Heavy)
             if (b < 0 || b >= n || normals[a] * normals[b] < 0.85 || quads[a].A.DistanceTo(quads[b].B) > 1e-6 * scale && quads[a].B.DistanceTo(quads[b].A) > 1e-6 * scale) return normals[a];
             var s = normals[a] + normals[b]; s.Unitize(); return s;
         }
-        var mesh = new Mesh(); var edges = new Line[2 * n];
+        var edges = new Line[2 * n];
         var points = new Point3d[4 * n]; var shade = new Vector3f[4 * n]; var made = new MeshFace[n];
         for (int k = 0; k < n; k++)
         {
@@ -41,8 +41,8 @@ sealed record WallMesh(Mesh Mesh, Line[] Edges, Line[] Thin, Line[] Heavy)
             made[k] = new(4 * k, 4 * k + 1, 4 * k + 2, 4 * k + 3);
             edges[2 * k] = new(q.A, q.B); edges[2 * k + 1] = new(q.D, q.C);
         }
-        mesh.Vertices.AddVertices(points); mesh.Normals.AddRange(shade); mesh.Faces.AddFaces(made);
-        mesh.TextureCoordinates.SetTextureCoordinates(shade.Select(Relief.WallTone).ToArray());
+        var mesh = Meshes.Make(points, shade, made, exact: true);
+        mesh.TextureCoordinates.SetTextureCoordinates(Array.ConvertAll(shade, Relief.WallTone));
         var thin = new List<Line>(); var heavy = new List<Line>();
         foreach (var c in Contours.OnFaces(g, faces))
         {
