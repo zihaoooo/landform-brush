@@ -68,7 +68,28 @@ Lines, measured in the core library on the same ground, without drawing, as medi
 dragging a wall point 6, lifting a platform 7, and brushing beside a shaped wall 8 with a 40 ft brush and 12 with an 80 ft brush. The
 first drag of a wall waits up to 310 when it starts at once; the measuring it waits for begins when the wall is selected.
 
-To repeat the measurement, run `LandformBrushMeasure`. The report goes to `%TEMP%\landform-brush-timing.txt`.
+Version 0.7.2 against 0.7.1, measured on 2026-12-31 on the same computer, with 1,152,000 cells in a 1600 × 900 view. Milliseconds, medians
+of a few repeats unless marked as a first time; expect them to vary by a third from run to run.
+
+| What | 0.7.1 | 0.7.2 |
+|---|---|---|
+| Slope colors shown for the first time: painting their texture | 6,400 | 8 |
+| Loose soil limit changed, until it is on screen | 6,500 | 45 |
+| Natural colors, painted the first time a ground is drawn | 2,600 | 23 |
+| New ground, computed | 330 | 75 (first one 160 to 185) |
+| Stored ground read again | 210 | 65 |
+| Point of a wall dragged: work, and until it is on screen | 37, 90 | 11, 33 |
+| Top of a wall leaned: the same | 26, 68 | 12, 33 |
+| Platform lifted beside a wall: the same | 29, 74 | 21, 50 |
+| A curve fixed as a wall, until it is on screen | 230 | 165 to 200 |
+| Ground stored again | 290 | 205 to 245 |
+
+A single platform tilted or lifted, and strokes that move earth under a brush of 80 ft and more, take as long as before. Most of such a frame
+is Rhino sending changed tiles to the graphics card, about 0.6 ms for each tile of 128 × 128 cells in every mesh format tried, so only
+fewer tiles would help. Tiles that a stroke touches without changing them are no longer sent. For the first seconds after the plugin loads,
+the work takes two to five times as long, until .NET has compiled it at full speed.
+
+To repeat the measurement of the strokes, run `LandformBrushMeasure`. The report goes to `%TEMP%\landform-brush-timing.txt`.
 
 ## Tested and untested
 
@@ -110,6 +131,9 @@ Tried in Rhino 8.38 for Windows with real mouse and keyboard input:
 - Version 0.7.1: typing a slope or an elevation beside a platform, run in Rhino against the real command loop. Mouse clicks came as window messages, and keys were
   handed to the key hook directly: a minus sign, a ratio, Backspace, Enter held down, Esc, a click elsewhere, and key 5. A real keyboard, and the Mac, where the
   command line asks for the number instead, have not been tried.
+- Version 0.7.2, by script in Rhino: heights, vertices, normals, tones, contours, walls, the stored objects and the textures compared with 0.7.1 after
+  strokes, a wall and a platform fixed, moved and leaned, undo, redo, storing and reopening. All the same to the last bit; only the shade while
+  the button is down differs, which is now worked out at every node.
 - Gentler and flat slopes, every Detail level before the first stroke, and a change of Detail after one.
 - An existing mesh, a trimmed surface with a curved outline, 2 ft contour curves, and a mesh at survey coordinates near
   900,000 ft, each brushed, and all but the plain mesh saved, reopened and brushed on. Rhino's undo brings the original back.
