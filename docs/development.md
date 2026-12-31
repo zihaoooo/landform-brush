@@ -107,7 +107,9 @@ Tried in Rhino 8.38 for Windows with real mouse and keyboard input:
 - Version 0.7, driven by scripts in Rhino: slope colors on natural ground, heaps, a clean edge and a platform, in the Perspective view and from
   above; a stroke with its steepest slope; another limit for loose soil; an exact slope for a platform, with undo; and `SlopeColors`, `LooseSoilPercent`,
   `Slope` and `Elevation` typed in the command line, with the mesh in the document at 8.333%. The search for the steepest earth takes 0.4 ms under a 160 ft brush.
-  Key 5 and a click on the legend with a real mouse have not been tried.
+- Version 0.7.1: typing a slope or an elevation beside a platform, run in Rhino against the real command loop. Mouse clicks came as window messages, and keys were
+  handed to the key hook directly: a minus sign, a ratio, Backspace, Enter held down, Esc, a click elsewhere, and key 5. A real keyboard, and the Mac, where the
+  command line asks for the number instead, have not been tried.
 - Gentler and flat slopes, every Detail level before the first stroke, and a change of Detail after one.
 - An existing mesh, a trimmed surface with a curved outline, 2 ft contour curves, and a mesh at survey coordinates near
   900,000 ft, each brushed, and all but the plain mesh saved, reopened and brushed on. Rhino's undo brings the original back.

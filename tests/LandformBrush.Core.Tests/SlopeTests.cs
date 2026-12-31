@@ -59,4 +59,28 @@ public class SlopeTests
         Assert.Equal(0.06, turned.RiseX, 9); Assert.Equal(-0.08, turned.RiseY, 9); Assert.Equal(0.1, turned.Slope, 9);
         Assert.Equal(0, turned.Sloped(0, (1, 0)).Slope);
     }
+
+    [Fact]
+    public void The_sign_of_a_slope_keeps_its_direction()
+    {
+        var level = new Lines(Ground.Slope(cell: 0.5)).Make("a", new Plan(new[] { (100.0, 100.0), (160, 100), (160, 110), (100, 110), (100.0, 100.0) }));
+        foreach (var way in new[] { (1.0, 0.0), (-1.0, 0.0), (0.6, -0.8) })
+            foreach (var start in new[] { level, level with { RiseX = 0.03, RiseY = -0.04 }, level with { RiseX = -0.1 }, level with { RiseY = 0.1 }, level with { RiseY = -0.1 } })
+            {
+                var up = start.Sloped(0.08, way); var down = up.Sloped(-0.08, way);
+                Assert.Equal(0.08, up.SlopeTowards(way), 9); Assert.Equal(-0.08, down.SlopeTowards(way), 9);
+                Assert.Equal(-up.RiseX, down.RiseX, 9); Assert.Equal(-up.RiseY, down.RiseY, 9);
+                var again = down.Sloped(-0.08, way).Sloped(0.08, way);
+                Assert.Equal(up.RiseX, again.RiseX, 9); Assert.Equal(up.RiseY, again.RiseY, 9);
+                Assert.True(up.RiseX * way.Item1 + up.RiseY * way.Item2 > -1e-9);
+            }
+    }
+
+    [Theory]
+    [InlineData("8.33", 0.0833)] [InlineData("-5", -0.05)] [InlineData("1:12", 1 / 12.0)] [InlineData("-1/20", -0.05)] [InlineData("8,33%", 0.0833)] [InlineData("0", 0.0)]
+    public void Slopes_are_read_the_way_people_write_them(string text, double slope) => Assert.Equal(slope, Slopes.Read(text)!.Value, 9);
+
+    [Theory]
+    [InlineData("")] [InlineData("-")] [InlineData("1:")] [InlineData("1:0")] [InlineData("1:2:3")] [InlineData("1-2")]
+    public void What_is_no_slope_is_refused(string text) => Assert.Null(Slopes.Read(text));
 }

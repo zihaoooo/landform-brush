@@ -13,6 +13,7 @@ sealed class BrushKeys : IDisposable
     readonly HookProc? _proc;               // kept alive for as long as Windows may call it
     readonly nint _hook;
 
+    int _held;                              // the Enter that set a number, until it is let go, so that it does not end the command too
     bool _escaped;
     /// <summary>Whether the user pressed Esc to end the command. Otherwise a command that is cancelled made way for another one.</summary>
     public bool Left { get; private set; }
@@ -24,13 +25,19 @@ sealed class BrushKeys : IDisposable
     public void Fresh() => _typed = 0;
     static bool AtOurPrompt => Rhino.RhinoApp.CommandPrompt.StartsWith(Prompt);
 
-    public BrushKeys(Action<int> stepSize, Action<int> stepStrength, Action<int> stepFeather, Func<bool> delete, Func<bool> escape, Action<int> pick, Action undo, Action redo)
+    public BrushKeys(Action<int> stepSize, Action<int> stepStrength, Action<int> stepFeather, Func<bool> delete, Func<bool> escape, Action<int> pick, Action undo, Action redo, Func<int, bool, bool> field)
     {
         if (!OperatingSystem.IsWindows()) return;
         _proc = (code, key, state) =>
         {
             if (code != 0) return CallNextHookEx(0, code, key, state);
             bool ctrl = GetKeyState(0x11) < 0, shift = GetKeyState(0x10) < 0, alt = GetKeyState(0x12) < 0, down = (state >> 31 & 1) == 0;
+            if ((int)key == _held) { if (!down) _held = 0; return 1; }
+            if (down && !ctrl && !alt && (int)key is not (0x1B or >= 0x10 and <= 0x14 or 0x5B or 0x5C) && AtOurPrompt && field((int)key, shift))
+            {
+                if ((int)key is 0x0D or 0x20) _held = (int)key;
+                return 1;
+            }
             Action? act = (int)key switch
             {
                 not 0x1B when _typed > 0 && !ctrl => null,

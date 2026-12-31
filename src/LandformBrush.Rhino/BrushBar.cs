@@ -6,7 +6,7 @@ using Ink = Eto.Drawing.Color;
 
 namespace LandformBrush.RhinoPlugin;
 
-enum BarAction { None, Panel, Raise, Level, Smooth, Line, Size, Strength, Feather, Curve, Straight, Corner, TopSmooth, TopSharp, LetGo, MakeLevel, Remove, Undo, Redo, Done, Gentler, Slope, Steeper, Detail, Existing, SlopeColors }
+enum BarAction { None, Panel, Raise, Level, Smooth, Line, Size, Strength, Feather, Curve, Straight, Corner, TopSmooth, TopSharp, LetGo, MakeLevel, Remove, Undo, Redo, Done, Gentler, Slope, Steeper, Detail, Existing, SlopeColors, PlatformSlope, PlatformElevation }
 
 /// <summary>
 /// What the brush shows: the ring, the figure for scale, a label beside it, a section, and a bar at the top of the active view. With
@@ -19,7 +19,7 @@ sealed class BrushBar : IDisposable
 
     readonly BrushSession _s;
     readonly SectionView _section;
-    readonly Picture _bar = new(), _row = new(), _hint = new(), _legend = new();
+    readonly Picture _bar = new(), _row = new(), _hint = new(), _legend = new(), _numbers = new();
     float _dpi = 1;
 
     public BrushBar(BrushSession session)
@@ -31,7 +31,7 @@ sealed class BrushBar : IDisposable
         _s.Display.OnTop = e => { if (_s.Lining) _s.LineTool.Draw(e); };
     }
 
-    public void Dispose() { _bar.Dispose(); _row.Dispose(); _hint.Dispose(); _legend.Dispose(); }
+    public void Dispose() { _bar.Dispose(); _row.Dispose(); _hint.Dispose(); _legend.Dispose(); _numbers.Dispose(); }
 
     /// <summary>The view under the pointer. Only this one shows the bar.</summary>
     public Guid View { get; set; }
@@ -99,6 +99,8 @@ sealed class BrushBar : IDisposable
         RectangleF Box(float x, float y, float w, float h) => new(x * a.Unit, y * a.Unit, w * a.Unit, h * a.Unit);
         foreach (var i in a.Items) if (Box(a.X + i.X, Top + 4, i.Width, Height - 8) is var box && box.Contains(p)) return (i.Action, box);
         foreach (var i in a.Row) if (Box(a.RowX + i.X, RowTop, i.Width, RowHeight) is var box && box.Contains(p)) return (i.Action == BarAction.Slope ? BarAction.Panel : i.Action, box);
+        if (_slopeBox.Contains(p)) return (BarAction.PlatformSlope, _slopeBox);
+        if (_elevationBox.Contains(p)) return (BarAction.PlatformElevation, _elevationBox);
         if (_legendBox.Contains(p)) return (BarAction.SlopeColors, _legendBox);
         if (Box(a.X, Top, a.Width, Height).Contains(p) || a.Row.Count > 0 && Box(a.RowX, RowTop, a.RowWidth, RowHeight).Contains(p) || _section.Box.Contains(p)) return (BarAction.Panel, default);
         return default;
@@ -130,6 +132,7 @@ sealed class BrushBar : IDisposable
         _section.Draw(e, a.Unit);
         DrawLabel(e);
         DrawLegend(e, a.Unit);
+        DrawNumbers(e, a);
         DrawBar(e, a);
         DrawHint(e, a);
     }
@@ -252,8 +255,86 @@ sealed class BrushBar : IDisposable
         });
     }
 
+    // The slope and the elevation of the selected platform, beside where it was clicked. A click on one opens it for typing.
+    RectangleF _slopeBox, _elevationBox;
+    void DrawNumbers(DrawEventArgs e, Plan a)
+    {
+        _slopeBox = _elevationBox = default;
+        var line = _s.LineTool; float unit = a.Unit; var view = e.Viewport.Size;
+        if (line.NumbersAt is not { } spot || line.Slope is not { } slope || line.Elevation is not { } level) return;
+        var at = e.Viewport.WorldToClient(spot);
+        if (at.X < 0 || at.Y < 0 || at.X > view.Width || at.Y > view.Height) return;
+
+        const float h = 32, pad = 11;
+        var name = Paint.Type(12); var number = Paint.Type(12.5f, true);
+        string Sign(double v, string format) => (v < 0 ? "–" : "") + Math.Abs(v).ToString(format, System.Globalization.CultureInfo.InvariantCulture);
+        bool level0 = Math.Abs(slope) < 0.0005;
+        (string Name, string Now, string Unit, string After, PlatformValue What)[] parts =
+        {
+            ("Slope", Sign(100 * slope, "0.##"), "%", level0 ? "" : Slopes.Say(Math.Abs(slope)), PlatformValue.Slope),
+            ("Elevation", Sign(level, "0.0#"), "ft", "", PlatformValue.Elevation),
+        };
+        float Wide(Eto.Drawing.Font f, string s) => s == "" ? 0 : f.MeasureString(s).Width;
+        var open = line.Typing; string typed = line.Typed;
+        var widths = parts.Select(p =>
+        {
+            float middle = open == p.What ? Math.Max(54, Wide(number, typed) + 18) : Wide(number, p.Now);
+            return 2 * pad + Wide(name, p.Name) + 7 + middle + 3 + Wide(name, p.Unit) + (p.After == "" || open == p.What ? 0 : 8 + Wide(name, p.After));
+        }).ToArray();
+        float w = widths.Sum();
+
+        // Right of the pointer if it fits there, clear of the points to drag and of the bar, the section and the legend.
+        var grips = line.Grips.Select(p => e.Viewport.WorldToClient(p)).ToArray();
+        float top = (Top + Height + 34) * unit;
+        RectangleF Place(int side, int over) => new((float)at.X + (side > 0 ? 16 * unit : -(16 + w) * unit), (float)at.Y + (over > 0 ? 14 * unit : -(14 + h) * unit), w * unit, h * unit);
+        bool Clear(RectangleF r) => r.Left >= 4 && r.Right <= view.Width - 4 && r.Top >= top && r.Bottom <= view.Height - 4 && !r.IntersectsWith(_legendBox) && !r.IntersectsWith(_section.Box)
+            && !grips.Any(g => g.X > r.Left - 9 * _dpi && g.X < r.Right + 9 * _dpi && g.Y > r.Top - 9 * _dpi && g.Y < r.Bottom + 9 * _dpi);
+        var choices = new[] { Place(1, 1), Place(1, -1), Place(-1, 1), Place(-1, -1) };
+        var box = choices.FirstOrDefault(Clear);
+        if (box.Width == 0)
+        {
+            box = choices[0];
+            box.X = Math.Clamp(box.X, 4, Math.Max(4, view.Width - 4 - box.Width)); box.Y = Math.Clamp(box.Y, top, Math.Max(top, view.Height - 4 - box.Height));
+        }
+        _slopeBox = new(box.X, box.Y, widths[0] * unit, box.Height);
+        _elevationBox = new(box.X + widths[0] * unit, box.Y, widths[1] * unit, box.Height);
+        _numbers.Draw(e.Display, $"{Hover}|{open}|{typed}|{string.Join('|', parts)}", box.X - Margin * unit, box.Y - Margin * unit, w + 2 * Margin, h + 2 * Margin + 4, unit, g =>
+        {
+            Paint.Sheet(g, w, h, round: 9);
+            float x = Margin, mid = Margin + h / 2;
+            for (int k = 0; k < parts.Length; k++)
+            {
+                var p = parts[k]; bool mine = open == p.What, over = Hover == (k == 0 ? BarAction.PlatformSlope : BarAction.PlatformElevation);
+                if (over && !mine) g.FillPath(Paint.Hover, Eto.Drawing.GraphicsPath.GetRoundRect(new(x + 3, Margin + 3, widths[k] - 6, h - 6), 7));
+                if (k > 0) g.FillRectangle(Paint.Hair, x, Margin + 7, 1, h - 14);
+                float t = x + pad;
+                Paint.Text(g, p.Name, name, Paint.Muted, t, mid); t += Wide(name, p.Name) + 7;
+                if (mine)
+                {
+                    float field = Math.Max(54, Wide(number, typed) + 18);
+                    var edge = Eto.Drawing.GraphicsPath.GetRoundRect(new(t, mid - 11, field, 22), 5);
+                    g.FillPath(Eto.Drawing.Colors.White, edge);
+                    using (var pen = new Eto.Drawing.Pen(Ink(LineTool.Hot), 1.6f)) g.DrawPath(pen, edge);
+                    Paint.Text(g, typed == "" ? p.Now : typed, number, typed == "" ? Paint.Pale : Paint.Ink, t + 7, mid);
+                    g.FillRectangle(Ink(LineTool.Hot), t + 7 + Wide(number, typed), mid - 7, 1.4f, 14);
+                    t += field + 3;
+                    if (p.What != PlatformValue.Slope || !typed.Contains(':') && !typed.Contains('/')) Paint.Text(g, p.Unit, name, Paint.Muted, t, mid);
+                }
+                else
+                {
+                    Paint.Text(g, p.Now, number, Paint.Ink, t, mid); t += Wide(number, p.Now) + 3;
+                    Paint.Text(g, p.Unit, name, Paint.Ink, t, mid); t += Wide(name, p.Unit) + 8;
+                    if (p.After != "") Paint.Text(g, p.After, name, Paint.Muted, t, mid);
+                }
+                x += widths[k];
+            }
+        });
+    }
+
     string? Tip(BarAction a) => a switch
     {
+        BarAction.PlatformSlope => "Click to type an exact slope, in percent or as a ratio such as 1:12.",
+        BarAction.PlatformElevation => "Click to type an exact elevation.",
         BarAction.Raise => "Drag to pile up earth. Hold Shift to dig.   Key 1",
         BarAction.Level => "Press to pick an elevation, then drag to spread it.   Key 2",
         BarAction.Smooth => "Drag over humps and hollows to even them out.   Key 3",
@@ -284,7 +365,7 @@ sealed class BrushBar : IDisposable
     void DrawHint(DrawEventArgs e, Plan a)
     {
         bool alarm = _s.Notice != null;
-        string hint = _s.Notice ?? Tip(Hover) ?? (_s.Lining ? _s.LineTool.Hint : _s.Stroking ? "" : Tip(Picked)!.Split("   ")[0]);
+        string hint = _s.Notice ?? (_s.LineTool.Typing != PlatformValue.None ? _s.LineTool.Hint : Tip(Hover)) ?? (_s.Lining ? _s.LineTool.Hint : _s.Stroking ? "" : Tip(Picked)!.Split("   ")[0]);
         if (hint == "") return;
         var font = Paint.Type(12, alarm);
         var parts = new List<string> { hint };

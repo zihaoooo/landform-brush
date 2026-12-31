@@ -45,6 +45,16 @@ public static class Slopes
         return most;
     }
 
+    /// <summary>A slope as people write it: "8.33" or "8.33%" in percent, "1:12" or "1/12" as a ratio, with a minus sign in front to turn it around.</summary>
+    public static double? Read(string text)
+    {
+        text = text.Trim().TrimEnd('%').Replace(',', '.');
+        var parts = text.Split(':', '/');
+        static double? Number(string s) => double.TryParse(s, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double v) && double.IsFinite(v) ? v : null;
+        if (parts.Length == 1) return Number(text) / 100;
+        return parts.Length == 2 && Number(parts[0]) is { } rise && Number(parts[1]) is > 0 and var run ? rise / run : null;
+    }
+
     /// <summary>A slope in words: "flat", "1:3" or, where a ratio says little, "nearly vertical".</summary>
     public static string Say(double grade) => grade < 0.005 ? "flat" : grade > 5 ? "nearly vertical" : FormattableString.Invariant($"1:{1 / grade:0.#}");
 }

@@ -81,7 +81,8 @@ public sealed class LandformBrushCommand : Command
             () => { if (!s.Lining || !s.LineTool.Drawing && s.LineTool.Selected == null) return false; if (s.LineTool.StepBack()) { doc.Views.Redraw(); return true; } s.LineTool.Delete(); doc.Views.Redraw(); return true; },
             () => { if (!s.Lining || !s.LineTool.Escape()) return false; doc.Views.Redraw(); return true; },
             k => { if (k == 4) { s.SlopeColors = !s.SlopeColors; doc.Views.Redraw(); return; } if (s.Stroking || s.LineTool.Dragging) return; s.Quiet(); if (k == 3) s.Lining = true; else s.Picked = new[] { BrushTool.Raise, BrushTool.Level, BrushTool.Smooth }[k]; doc.Views.Redraw(); },
-            () => { s.Undo(); doc.Views.Redraw(); }, () => { s.Redo(); doc.Views.Redraw(); });
+            () => { if (s.LineTool.Typing != PlatformValue.None) s.LineTool.StopTyping(); else s.Undo(); doc.Views.Redraw(); }, () => { s.Redo(); doc.Views.Redraw(); },
+            (key, shift) => { if (s.LineTool.Typing == PlatformValue.None) return false; TypeInto(s.LineTool, key, shift); doc.Views.Redraw(); return true; });
 
         using var twice = new DoubleClick(s) { Enabled = true };
 
@@ -105,12 +106,12 @@ public sealed class LandformBrushCommand : Command
                 int raise = get.AddOption("Raise"), level = get.AddOption("Level"), smooth = get.AddOption("Smooth"), line = get.AddOption("Line");
                 int delete = -1, elevationOption = -1, tiltOption = -1;
                 var elevation = new OptionDouble(s.LineTool.Elevation ?? 0);
-                var tilt = new OptionDouble(100 * (s.LineTool.Slope ?? 0), 0, 100);
+                var tilt = new OptionDouble(100 * (s.LineTool.Slope ?? 0), -100, 100);
                 if (s.Lining && s.LineTool.Selected != null)
                 {
                     delete = get.AddOption("Delete");
                     if (s.LineTool.Elevation != null) elevationOption = get.AddOptionDouble("Elevation", ref elevation, "Elevation in feet");
-                    if (s.LineTool.Slope != null) tiltOption = get.AddOptionDouble("Slope", ref tilt, "Slope of the platform in percent, 8.33 for 1:12");
+                    if (s.LineTool.Slope != null) tiltOption = get.AddOptionDouble("Slope", ref tilt, "Slope of the platform in percent, 8.33 for 1:12, below zero to turn it around");
                 }
                 int straightOption = -1, radiusOption = -1;
                 var radius = new OptionDouble(s.LineTool.Radius ?? 0, 0, 1000); var straight = new OptionToggle(s.LineTool.Straight, "Curve", "Straight");
@@ -150,10 +151,12 @@ public sealed class LandformBrushCommand : Command
                         case BarAction.Steeper: Site.StepGrade(1); return Ask.Slope;
                         case BarAction.Detail: Site.NextDetail(); return Ask.Detail;
                         case BarAction.Existing: return Ask.Existing;
+                        case BarAction.PlatformSlope or BarAction.PlatformElevation when !OperatingSystem.IsWindows(): AskFor(s.LineTool, get.Bar == BarAction.PlatformSlope); break;
                     }
                     doc.Views.Redraw();             // the other views catch up after the stroke
                     continue;
                 }
+                s.LineTool.StopTyping();
                 if (result == GetResult.Undo) s.Undo();
                 else if (result == GetResult.Option)
                 {
@@ -191,6 +194,31 @@ public sealed class LandformBrushCommand : Command
             }
         }
         finally { clock.Stop(); clock.Dispose(); }
+    }
+
+    /// <summary>A key pressed while a number of a platform is typed beside it. Every other key waits until that is done.</summary>
+    static void TypeInto(LineTool line, int key, bool shift)
+    {
+        switch (key)
+        {
+            case 0x0D or 0x20: line.SetTyped(); break;
+            case 0x08: line.TakeBack(); break;
+            case >= '0' and <= '9' when !shift: line.Add((char)key); break;
+            case >= 0x60 and <= 0x69: line.Add((char)('0' + key - 0x60)); break;
+            case 0xBD or 0x6D when !shift: line.Add('-'); break;
+            case 0xBE or 0xBC or 0x6E when !shift: line.Add('.'); break;
+            case 0xBA: line.Add(':'); break;
+            case 0xBF or 0x6F when !shift: line.Add('/'); break;
+        }
+    }
+
+    /// <summary>On a Mac, where the brush cannot read keys itself, the command line asks for the number.</summary>
+    static void AskFor(LineTool line, bool slope)
+    {
+        line.StopTyping();
+        double value = slope ? 100 * (line.Slope ?? 0) : line.Elevation ?? 0;
+        if (RhinoGet.GetNumber(slope ? "Slope in percent, below zero to turn it around" : "Elevation in feet", true, ref value, slope ? -100 : -1e6, slope ? 100 : 1e6) != Result.Success) return;
+        if (slope) line.SetSlope(value / 100); else line.SetElevation(value);
     }
 
     /// <summary>Ends a curve being drawn at a double-click, whose second press the point picker does not pass on.</summary>
@@ -235,6 +263,7 @@ public sealed class LandformBrushCommand : Command
             _bar.View = e.Viewport.Id;
             (Bar, _box) = _bar.Hit(e.Viewport, e.WindowPoint);
             _s.Quiet();
+            if (Bar != (_s.LineTool.Typing == PlatformValue.Slope ? BarAction.PlatformSlope : BarAction.PlatformElevation)) _s.LineTool.SetTyped(true);
             switch (Bar)
             {
                 case BarAction.Raise: _s.Picked = BrushTool.Raise; break;
@@ -245,6 +274,8 @@ public sealed class LandformBrushCommand : Command
                     _s.Point(e.Viewport, new(e.Viewport.Size.Width / 2, e.Viewport.Size.Height * 11 / 20));       // the ring shows the setting
                     _bar.Slide(Bar, _box, e.WindowPoint.X);
                     break;
+                case BarAction.PlatformSlope: _s.LineTool.Type(PlatformValue.Slope); break;
+                case BarAction.PlatformElevation: _s.LineTool.Type(PlatformValue.Elevation); break;
                 case BarAction.SlopeColors: _s.SlopeColors = !_s.SlopeColors; break;
                 case BarAction.Curve: _s.LineTool.Straight = false; break;
                 case BarAction.Straight: _s.LineTool.Straight = true; break;

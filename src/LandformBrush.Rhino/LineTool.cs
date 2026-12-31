@@ -8,6 +8,9 @@ using Rhino.Geometry.Intersect;
 
 namespace LandformBrush.RhinoPlugin;
 
+/// <summary>A number of a platform that can be typed beside it.</summary>
+enum PlatformValue { None, Slope, Elevation }
+
 /// <summary>
 /// The Line tool. It draws curves on the ground, shows the curves of the document laid on it, fixes the one that is clicked, and lets
 /// platforms and walls be shaped by dragging their points. A wall has points on its top, which set height and lean, and on its
@@ -89,7 +92,7 @@ sealed class LineTool
     public double? Elevation => Selected is not { } l ? null : l.Closed ? l.Level : _point >= 0 && _point < l.Points.Count ? l.Points[_point].Height ?? _s.Lines.Top(l, l.Points[_point].S).Z : null;
 
     /// <summary>The slope of the selected platform, as rise over run, or null when none is selected.</summary>
-    public double? Slope => Selected is { Closed: true } l ? l.Slope : null;
+    public double? Slope => Selected is { Closed: true } l ? l.SlopeTowards(Forward(l)) : null;
 
     Point3d World((double X, double Y, double Z) p) => new Point3d(p.X, p.Y, p.Z) * _s.Scale + _s.Offset;
     Point3d OnGround(double x, double y) { var (px, py) = _s.Ground.Place(x, y); return World((px, py, _s.Ground.HeightAt(x, y) + 0.05)); }
@@ -409,6 +412,7 @@ sealed class LineTool
     /// <summary>Steps back once: a drag is called off, or the selection is let go. Returns whether there was anything to step back from.</summary>
     public bool Escape()
     {
+        if (Typing != PlatformValue.None) { StopTyping(); return true; }
         if (_drag is { } d) { _drag = null; _s.Show(d.Before); return true; }
         if (_pull != null) { _pull = null; return true; }
         if (_sketch != null) { _sketch = null; _s.Quiet(); return true; }
@@ -522,7 +526,7 @@ sealed class LineTool
 
     public void Press(RhinoViewport view, System.Drawing.Point pixel)
     {
-        _refused = null; _start = null; _add = null;
+        _refused = null; _start = null; _add = null; StopTyping();
         if (_sketch is { } drawn) { drawn.Down = pixel; Aim(view, pixel, drawn); Put(drawn); return; }
         var (k, foot) = Pick(view, pixel);
         var add = k < 0 && foot < 0 && Selected is { Closed: false } open ? AddAt(view, pixel, open) : null;
@@ -578,6 +582,7 @@ sealed class LineTool
         }
         SelectedId = id; _point = _foot = -1;
         if (Selected is { } known) _s.Lines.Prepare(known);
+        _spot = Selected is { Closed: true } platform ? On(view, pixel, platform) : null;
     }
 
     static bool FromAbove(RhinoViewport view) => view.CameraDirection is var look && look.Unitize() && look.Z < -0.99;
@@ -746,16 +751,96 @@ sealed class LineTool
         Refresh();
     }
 
-    /// <summary>Gives the selected platform an exact slope, as rise over run. A level one rises along its length, towards the higher ground.</summary>
+    /// <summary>Gives the selected platform an exact slope, as rise over run. Above zero it rises with the hill, below zero against it.</summary>
     public void SetSlope(double slope)
     {
         if (Dragging || Selected is not { Closed: true } l) return;
-        var before = _s.Lines.All; var g = _s.Ground;
-        var (a, b) = (l.Plan.Ends()[0], l.Plan.Ends()[1]);
-        if (g.HeightAt(a.X, a.Y, g.H) < g.HeightAt(b.X, b.Y, g.H)) (a, b) = (b, a);
-        _s.Show(Replace(l.Sloped(slope, (a.X - b.X, a.Y - b.Y))));
+        var before = _s.Lines.All;
+        _s.Show(Replace(l.Sloped(slope, Forward(l))));
         _s.Record(before);
         Refresh();
+    }
+
+    // The way a slope above zero rises: along the platform, towards the end where the hill itself is higher. On even ground it is the end to the right.
+    (double X, double Y) Forward(LandLine l)
+    {
+        var g = _s.Ground; var ends = l.Plan.Ends(); var (a, b) = (ends[0], ends[1]);
+        if (g.HeightAt(b.X, b.Y, g.H) - g.HeightAt(a.X, a.Y, g.H) > 0.05) (a, b) = (b, a);
+        return (a.X - b.X, a.Y - b.Y);
+    }
+
+    // ---- exact numbers, typed beside the platform ----
+
+    PlatformValue _typing; string? _typingFor;
+    Point2d? _spot;                                 // where the selected platform was clicked, in feet
+
+    /// <summary>The value being typed, if any, and the characters so far.</summary>
+    public PlatformValue Typing => _s.Lining && _typingFor != null && _typingFor == SelectedId && Elevation != null ? _typing : PlatformValue.None;
+    public string Typed { get; private set; } = "";
+
+    public void Type(PlatformValue what)
+    {
+        if (Dragging || Selected is not { Closed: true } l || Typing == what) return;
+        (_typing, _typingFor, Typed) = (what, l.Id, "");
+    }
+
+    public void StopTyping() { _typing = PlatformValue.None; _typingFor = null; Typed = ""; }
+
+    public void Add(char c) { if (Typed.Length < 9) Typed += c; }
+    public void TakeBack() { if (Typed.Length > 0) Typed = Typed[..^1]; }
+
+    /// <summary>Sets what was typed. Something that is no number, or too steep, is said and stays to be corrected, unless the user has moved on.</summary>
+    public void SetTyped(bool movedOn = false)
+    {
+        var what = Typing; string text = Typed;
+        if (what == PlatformValue.None) return;
+        double? value = what == PlatformValue.Slope ? Slopes.Read(text) : Slopes.Read(text) is { } v && !text.Contains(':') && !text.Contains('/') ? 100 * v : null;
+        bool good = value != null && (what != PlatformValue.Slope || Math.Abs(value.Value) <= 1 + 1e-9);
+        if (text != "" && !good && !movedOn) { _s.Say(what == PlatformValue.Slope ? "Type a slope up to 100 percent, or a ratio such as 1:12." : "Type an elevation in feet."); return; }
+        StopTyping(); _s.Quiet();
+        if (text == "" || !good) return;
+        if (what == PlatformValue.Slope) SetSlope(value!.Value); else SetElevation(value!.Value);
+    }
+
+    // Where a click meets the plane of a platform, or null beside it.
+    Point2d? On(RhinoViewport view, System.Drawing.Point pixel, LandLine l)
+    {
+        if (!_s.RayAt(view, pixel, out var from, out var d)) return null;
+        double fall = d.Z - l.RiseX * d.X - l.RiseY * d.Y;
+        if (Math.Abs(fall) < 1e-6) return null;
+        double t = (l.PlaneAt(from.X, from.Y) - from.Z) / fall;
+        var p = from + t * d;
+        return t > 0 && l.Plan.Contains(p.X, p.Y) ? new(p.X, p.Y) : null;
+    }
+
+    /// <summary>Where the numbers of the selected platform stand: where it was clicked, or its middle.</summary>
+    public Point3d? NumbersAt
+    {
+        get
+        {
+            if (!_s.Lining || Dragging || Drawing || Selected is not { Closed: true } l) return null;
+            var p = _spot is { } s && l.Plan.Contains(s.X, s.Y) ? s : new Point2d(l.Middle.X, l.Middle.Y);
+            return World((p.X, p.Y, l.PlaneAt(p.X, p.Y)));
+        }
+    }
+
+    /// <summary>The points of the selected platform that can be dragged.</summary>
+    public Point3d[] Grips => Selected is { Closed: true } l ? Points(l) : Array.Empty<Point3d>();
+
+    // An arrow up the platform, as on a plan of a ramp. While a slope is typed it already shows which way that slope will rise.
+    void DrawUp(DrawEventArgs e, LandLine l, float w)
+    {
+        bool typing = Typing == PlatformValue.Slope;
+        double slope = typing && (Typed.StartsWith('-') ? Slopes.Read(Typed) ?? -1 : Slopes.Read(Typed)) is { } s && s != 0 ? s : Slope ?? 0;
+        if (Math.Abs(slope) < 0.0005) { if (!typing) return; slope = 1; }
+        var up = l.Sloped(slope, Forward(l)); double size = up.Slope, dx = up.RiseX / size, dy = up.RiseY / size;
+        var c = l.Middle; double far = 0, step = l.Plan.Length / 4;
+        for (int k = 0; k < 12; k++, step /= 2) if (l.Plan.Contains(c.X + (far + step) * dx, c.Y + (far + step) * dy)) far += step;
+        Point3d At(double t) => World((c.X + t * far * dx, c.Y + t * far * dy, l.PlaneAt(c.X + t * far * dx, c.Y + t * far * dy)));
+        var line = new Line(At(0.22), At(0.86));
+        if (e.Viewport.WorldToClient(line.From).DistanceTo(e.Viewport.WorldToClient(line.To)) < 36 * w) return;
+        e.Display.DrawLine(line, Color.White, (int)(5 * w)); e.Display.DrawArrow(line, Pin, 15 * w, 0);
+        e.Display.DrawDot(At(0.45), "UP", Pin, Color.White);
     }
 
     // ---- drawing ----
@@ -769,7 +854,9 @@ sealed class LineTool
             : (k.Points.Count > 2 ? "Click on. Enter ends it as a wall, the first point closes it into a platform." : "Click on, or press Enter to end it as a wall.") + "   Ctrl Z takes back a point. Esc drops the " + (_straight ? "line." : "curve.")
         : _add is { } add ? add.Foot ? "Click to add a point to the foot, to bend the wall there." : "Click to add a point to the top."
         : Selected is { } l
-        ? l.Closed ? "Drag the middle to lift, an end to tilt.   Slope and Elevation in the command line take exact numbers.   Click another line to switch, or empty ground to let go."
+        ? l.Closed ? Typing == PlatformValue.Slope ? "Type percent, or a ratio such as 1:12. Above zero rises with the hill, a minus sign turns it around.   Enter sets it, Esc leaves it."
+            : Typing == PlatformValue.Elevation ? "Type the elevation of the middle, in feet.   Enter sets it, Esc leaves it."
+            : "Drag the middle to lift, an end to tilt.   Click Slope or Elevation beside the platform to type an exact number.   Click another line to switch, or empty ground to let go."
             : (_above ? "Orange top: drag a point back to lean, or lift it in Perspective." : "Orange top: drag a point up, down or back.") + "   Teal foot: drag a point to move the wall.   Click either line to add a point.   Click empty ground to let go."
         : _hover != null && _curves.Any(c => c.Id == _hover) ? "Click to use this curve: open for a wall, closed for a platform."
         : _straight ? "Click the corners on the ground. Close the line for a platform." + (AnyCurves ? "   Or click a blue curve to use it." : "")
@@ -836,6 +923,7 @@ sealed class LineTool
             }
             e.Display.DrawPolyline(TopLine(sel), Hot, Px(2.5));
             var at = Points(sel);
+            if (sel.Closed) DrawUp(e, sel, w);
             for (int k = 0; k < at.Length; k++)
             {
                 bool hot = k == _hoverPoint || k == _point, held = sel.Closed || sel.Points[k].Moved;
@@ -901,6 +989,7 @@ sealed class LineTool
             int k = _drag?.Point ?? (_hoverPoint >= 0 ? _hoverPoint : _point);
             if (l.Closed)
             {
+                if (_drag == null) return null;             // its numbers stand beside it
                 double grade = 100 * l.Slope;
                 var at = Points(l)[Math.Max(0, k)];
                 string slope = grade < 0.05 ? "level" : $"slope {grade:0.0}%, {Slopes.Say(l.Slope)}";

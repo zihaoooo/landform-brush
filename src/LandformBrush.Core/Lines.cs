@@ -66,10 +66,23 @@ public sealed record LandLine(string Id, Plan Plan)
     /// <summary>The slope of the platform, as rise over run.</summary>
     public double Slope => Math.Sqrt(RiseX * RiseX + RiseY * RiseY);
 
-    /// <summary>The platform at an exact slope, turned about its middle. It goes on rising the way it does, and a level one rises the way given.</summary>
-    public LandLine Sloped(double slope, (double X, double Y) uphill)
+    /// <summary>The slope with a sign: above zero the platform rises the way given, below zero it falls that way.</summary>
+    public double SlopeTowards((double X, double Y) way) => Falls(way) ? -Slope : Slope;
+
+    bool Falls((double X, double Y) way)
     {
-        var (x, y) = Slope < 0.0005 ? uphill : (RiseX, RiseY);
+        double along = RiseX * way.X + RiseY * way.Y, across = way.X * RiseY - way.Y * RiseX;
+        return Math.Abs(along) > 1e-6 * Math.Abs(across) ? along < 0 : across < 0;        // tilted straight across it, one side counts as up
+    }
+
+    /// <summary>
+    /// The platform at an exact slope, turned about its middle. It stays on the line it is tilted along, and a level one takes the way given.
+    /// Above zero it rises that way, and below zero it falls that way, so a slope and its negative are the same ramp in opposite directions.
+    /// </summary>
+    public LandLine Sloped(double slope, (double X, double Y) way)
+    {
+        int turn = Falls(way) ? -1 : 1;
+        var (x, y) = Slope < 0.0005 ? way : (turn * RiseX, turn * RiseY);
         double size = Math.Sqrt(x * x + y * y);
         return size == 0 ? this : this with { RiseX = slope * x / size, RiseY = slope * y / size };
     }

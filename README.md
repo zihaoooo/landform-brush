@@ -48,8 +48,10 @@ The limit starts at 1:1.5, about 34°, which [OSHA](https://www.osha.gov/laws-re
 excavations up to 20 ft deep in its weakest class of soil. It is a rule of thumb for design. Real soil depends on its grain, moisture and compaction, so set your own
 with `LooseSoilPercent` in the command line while the colors are on, and leave the safety of a real slope to an engineer.
 
-**For a ramp at an exact slope**, draw a platform, click it, and type `Slope=8.33` in the command line for 1:12. It turns about its middle and keeps the
-direction it is tilted in; a level one rises along its length, towards the higher ground.
+**For a ramp at an exact slope**, draw a platform and click it. Its slope and elevation appear beside the pointer. Click **Slope**, type `8.33` or `1:12`, and press Enter.
+Above zero the ramp rises along its length towards the end where the hill is higher; a minus sign turns it around. On even ground, above zero rises to
+the right in Top view, or towards the top when the platform runs straight up the page. The arrow marked UP shows the way while you type. The ramp turns about its middle, and one that you tilted by hand
+stays on the line you tilted it along.
 
 ## Walls and platforms
 
@@ -85,8 +87,8 @@ the wall itself: click it, and its two lines appear, the orange top and the teal
 | Shape another line | Click it. Click empty ground or press Esc to select nothing |
 | Lift or tilt a platform in the Top view | Drag its points up the screen. **Level it** in the bar takes the tilt away |
 | Take a line out of the ground | Select it and click **Remove** in the bar. The ground under it comes back, and a curve that was in the document stays there |
-| Type an exact elevation | Click a platform or a point, then **Elevation** in the command line |
-| Type an exact slope | Click a platform, then **Slope** in the command line, in percent |
+| Type an exact elevation | Click a platform, then **Elevation** beside it. For a point on a wall, use **Elevation** in the command line |
+| Type an exact slope | Click a platform, then **Slope** beside it: `8.33`, `1:12`, or `-5` to rise the other way |
 | Redraw a line | Finish, edit the curve in Rhino, and run `LandformBrush` again |
 
 Limits: lines may not touch or cross each other or themselves. A curve or a drag that cannot be used turns red, and a red
