@@ -134,17 +134,19 @@ public sealed class Tile
     public NodeRect Write(Span<Vec3> vertices, Span<Vec3> normals, double scale = 1)
     {
         int k = 0, i0 = int.MaxValue, i1 = int.MinValue, j0 = int.MaxValue, j1 = int.MinValue;
+        var g = _g; var h = g.Z; int nx = g.Nx; var br = g.Breaks; float two = (float)g.Cell * 2;
         for (int j = _r.J0; j <= _r.J1; j++)
         {
-            float y = (float)((_g.OriginY + j * _g.Cell) * scale);
+            float y = (float)((g.OriginY + j * g.Cell) * scale); bool inside = j > 0 && j < g.Ny - 1;
             for (int i = _r.I0; i <= _r.I1; i++, k++)
             {
-                int n = j * _g.Nx + i;
-                Vec3 v = _g.Dx == null ? new((float)((_g.OriginX + i * _g.Cell) * scale), y, (float)(_g.Z[n] * scale))
-                    : new((float)((_g.OriginX + i * _g.Cell + _g.Dx[n]) * scale), (float)(y + _g.Dy![n] * scale), (float)(_g.Z[n] * scale));
-                var m = NormalAt(_g, i, j);
-                if (Same(v, vertices[k]) && Same(m, normals[k])) continue;
-                (vertices[k], normals[k]) = (v, m);
+                int n = j * nx + i;
+                Vec3 v = g.Dx == null ? new((float)((g.OriginX + i * g.Cell) * scale), y, (float)(h[n] * scale))
+                    : new((float)((g.OriginX + i * g.Cell + g.Dx[n]) * scale), (float)(y + g.Dy![n] * scale), (float)(h[n] * scale));
+                var m = inside && i > 0 && i < nx - 1 && (br == null || !br.CutX(n - 1) && !br.CutX(n) && !br.CutY(n - nx) && !br.CutY(n)) ? Unit(-((h[n + 1] - h[n - 1]) / two), -((h[n + nx] - h[n - nx]) / two), 1) : NormalAt(g, i, j);
+                ref var v0 = ref vertices[k]; ref var m0 = ref normals[k];
+                if (Same(v, v0) && Same(m, m0)) continue;
+                (v0, m0) = (v, m);
                 if (i < i0) i0 = i; if (i > i1) i1 = i; if (j < j0) j0 = j; if (j > j1) j1 = j;
             }
         }
@@ -170,6 +172,7 @@ public sealed class Tile
         }
         return new(i0, j0, i1, j1);
     }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     static bool Same(Vec3 a, Vec3 b) => a.X == b.X && a.Y == b.Y && a.Z == b.Z;
 
     /// <summary>The upward normal at a node, read from the neighbours it is connected to.</summary>
@@ -202,6 +205,7 @@ public sealed class Tile
         return Math.Clamp(0.62f + 0.3f * (-0.7f * n.X + 0.7f * n.Y) + 0.2f * Math.Abs(n.Z), 0, 1);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     static Vec3 Unit(float x, float y, float z)
     {
         float m = 1 / MathF.Sqrt(x * x + y * y + z * z);
