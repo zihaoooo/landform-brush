@@ -37,6 +37,20 @@ public static class Contours
         // Strokes call this for many tiles on every frame: working memory is kept per thread to spare the garbage collector.
         var segments = _segments ??= new();
         segments.Clear();
+        const int band = 64;
+        int bands = (region.J1 - region.J0 + band - 1) / band;
+        if (bands < 4) Gather(ground, region, segments);
+        else                                        // a whole ground: in bands, put together in the order of its rows
+        {
+            var parts = new List<Segment>[bands];
+            Parallel.For(0, bands, n => Gather(ground, region with { J0 = region.J0 + n * band, J1 = Math.Min(region.J1, region.J0 + (n + 1) * band) }, parts[n] = new()));
+            foreach (var part in parts) segments.AddRange(part);
+        }
+        return Join(segments, (float)tolerance);
+    }
+
+    static void Gather(Ground ground, NodeRect region, List<Segment> segments)
+    {
         var h = ground.Z; var br = ground.Breaks;
         float inv = (float)(1 / ground.Interval);
         // The step between contours that each node stands on, for the row of nodes below the cells and the one above.
@@ -65,7 +79,6 @@ public static class Contours
                 Cut(va, vb, vc); Cut(va, vc, vd);
             }
         }
-        return Join(segments, (float)tolerance);
 
         void Cut((int Id, Vec3 P) a, (int Id, Vec3 P) b, (int Id, Vec3 P) c) => Contours.Cut(segments, ground.Interval, a, b, c);
 

@@ -19,7 +19,7 @@ sealed class BrushBar : IDisposable
 
     readonly BrushSession _s;
     readonly SectionView _section;
-    readonly Picture _bar = new(), _row = new(), _hint = new(), _legend = new(), _numbers = new();
+    readonly Picture _bar = new(), _info = new(), _row = new(), _hint = new(), _legend = new(), _numbers = new();
     float _dpi = 1;
 
     public BrushBar(BrushSession session)
@@ -31,7 +31,7 @@ sealed class BrushBar : IDisposable
         _s.Display.OnTop = e => { if (_s.Lining) _s.LineTool.Draw(e); };
     }
 
-    public void Dispose() { _bar.Dispose(); _row.Dispose(); _hint.Dispose(); _legend.Dispose(); _numbers.Dispose(); }
+    public void Dispose() { _bar.Dispose(); _info.Dispose(); _row.Dispose(); _hint.Dispose(); _legend.Dispose(); _numbers.Dispose(); }
 
     /// <summary>The view under the pointer. Only this one shows the bar.</summary>
     public Guid View { get; set; }
@@ -144,7 +144,7 @@ sealed class BrushBar : IDisposable
         bool drawing = _s.LineTool.Drawing, undo = drawing || _s.History.CanUndo, redo = !drawing && _s.History.CanRedo;
         var info = _s.Lining ? _s.LineTool.Info : default;
         bool extra = _s.LineTool.Loose?.Extra == true;
-        string key = $"{Picked}|{BrushColor.ToArgb()}|{Hover}|{_s.Size}|{_s.Strength}|{_s.Feather}|{undo}|{redo}|{info}|{extra}|{_s.LineTool.Straight}|{_s.LineTool.Sharp}|{_s.LineTool.Radius}|{string.Join(',', a.Items)}";
+        string key = $"{Picked}|{BrushColor.ToArgb()}|{Hover}|{_s.Size}|{_s.Strength}|{_s.Feather}|{undo}|{redo}|{extra}|{_s.LineTool.Straight}|{_s.LineTool.Sharp}|{_s.LineTool.Radius}|{string.Join(',', a.Items)}";
         _bar.Draw(e.Display, key, (a.X - Margin) * a.Unit, (Top - Margin) * a.Unit, a.Width + 2 * Margin, Height + 2 * Margin + 4, a.Unit, g =>
         {
             Paint.Sheet(g, a.Width, Height);
@@ -200,12 +200,19 @@ sealed class BrushBar : IDisposable
             Rule(BarAction.Line);
             float left = a.Items.First(q => q.Action == BarAction.Undo).X;
             g.FillRectangle(Paint.Hair, Margin + left - 7.5f, Margin + 11, 1, Height - 22);
-            if (!_s.Lining || a.Compact && (_s.LineTool.Selected == null || _s.LineTool.Sharp != null)) return;       // no room beside the choices, and the hint says it
-            var line = a.Items.First(q => q.Action == BarAction.Line);
-            float text = Margin + line.X + line.Width + 18;
-            Paint.Text(g, info.Title, Paint.Type(a.Compact ? 11.5f : 13, true), Paint.Ink, text, mid - 8);
-            Paint.Text(g, info.Detail, Paint.Type(a.Compact ? 10.5f : 11.5f), Paint.Muted, text, mid + 9);
         });
+        // The figures beside the buttons are a picture of their own: they change on every frame of a drag.
+        if (_s.Lining && !(a.Compact && (_s.LineTool.Selected == null || _s.LineTool.Sharp != null)))       // no room beside the choices, and the hint says it
+        {
+            var line = a.Items.First(q => q.Action == BarAction.Line);
+            float text = line.X + line.Width + 18, room = a.Items.First(q => q.Action == BarAction.Undo).X - 8 - text;
+            _info.Draw(e.Display, $"{info}|{a.Compact}", (a.X + text) * a.Unit, (Top - Margin) * a.Unit, room, Height + 2 * Margin + 4, a.Unit, g =>
+            {
+                float mid = Margin + Height / 2;
+                Paint.Text(g, info.Title, Paint.Type(a.Compact ? 11.5f : 13, true), Paint.Ink, 0, mid - 8);
+                Paint.Text(g, info.Detail, Paint.Type(a.Compact ? 10.5f : 11.5f), Paint.Muted, 0, mid + 9);
+            });
+        }
         if (a.Row.Count == 0) return;
         _row.Draw(e.Display, $"{Hover}|{Site.GradeText}|{Site.Detail}|{a.Row.Count}", (a.RowX - Margin) * a.Unit, (RowTop - Margin) * a.Unit, a.RowWidth + 2 * Margin, RowHeight + 2 * Margin + 4, a.Unit, g =>
         {

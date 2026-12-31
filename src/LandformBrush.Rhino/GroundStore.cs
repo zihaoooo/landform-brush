@@ -100,19 +100,23 @@ static class GroundStore
         var faces = new MeshFace[(g.Nx - 1) * (g.Ny - 1)];
         Parallel.For(0, g.Ny, j =>
         {
+            var row = over == null ? null : new Vec3[g.Nx];
             for (int i = 0; i < g.Nx; i++)
             {
                 int k = j * g.Nx + i;
                 var (dx, dy) = g.Dx == null ? (0, 0) : (g.Dx[k], g.Dy![k]);
                 points[k] = new Point3d((g.OriginX + i * g.Cell + dx) * s, (g.OriginY + j * g.Cell + dy) * s, g.Z[k] * s) + offset;
                 var n = Tile.NormalAt(g, i, j);
-                if (over != null) over[k] = new(g.Z[k] - g.H[k], Shade(k, n));
+                if (row != null) row[i] = n;
                 normals[k] = new(n.X, n.Y, n.Z);
                 if (i < g.Nx - 1 && j < g.Ny - 1) faces[j * (g.Nx - 1) + i] = new(k, k + 1, k + g.Nx + 1, k + g.Nx);
             }
+            if (row == null) return;
+            var hidden = new float[g.Nx];
+            Tile.Hidden(g.Z, g.Nx, g.Ny, (float)g.Cell, j * g.Nx, row, hidden);
+            for (int i = 0, k = j * g.Nx; i < g.Nx; i++, k++) over![k] = new(g.Z[k] - g.H[k], Shade(k, hidden[i]));
         });
-        float Shade(int node, Vec3 n) => MathF.Round(Tile.Hidden(g.Z, g.Nx, g.Ny, (float)g.Cell, node, n) * 64) / 64 +      // in steps, which pack small
-             (g.Hard?[node] == true ? 2 : 0);
+        float Shade(int node, float hidden) => MathF.Round(hidden * 64) / 64 + (g.Hard?[node] == true ? 2 : 0);      // in steps, which pack small
         var pieces = new List<MeshFace>();
         if (g.Breaks is { } br)
         {
@@ -126,7 +130,7 @@ static class GroundStore
                 normals[k] = m;
                 int near = v.Nodes[0]; float most = v.Weights[0];
                 for (int n = 1; n < v.Nodes.Length; n++) if (v.Weights[n] > most) (near, most) = (v.Nodes[n], v.Weights[n]);
-                over![k] = new(0, Shade(near, new(m.X, m.Y, m.Z)));
+                over![k] = new(0, Shade(near, Tile.Hidden(g.Z, g.Nx, g.Ny, (float)g.Cell, near, new(m.X, m.Y, m.Z))));
             }
             for (int k = 0; k < count; k++)
                 if (br.IsCut(k) && !g.IsMissing(k)) { var t = br.Triangles(k); for (int n = 0; n < t.Count; n += 3) pieces.Add(new(t[n], t[n + 1], t[n + 2])); }
