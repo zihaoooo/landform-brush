@@ -5,6 +5,8 @@ authors:
 description: >-
   Shape landform with a few brushes, live in the Rhino viewport, with 1 ft contours that redraw as you go. A curve drawn on the ground becomes a retaining wall
   or a platform. Free to use, in school and in practice. Made by Zihao Zhang, who teaches landscape architecture at the City College of New York.
+  New in 0.7: slope colors show how steep the ground is and where loose soil would not hold, and a platform takes an exact slope or elevation, typed beside it.
+  Walls, new grounds and saved grounds respond faster.
 url: https://zihaozhang.cc/tools/landform-brush/
 icon: icon.png
 keywords:

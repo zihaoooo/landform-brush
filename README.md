@@ -7,7 +7,7 @@ Draw a curve on the ground and it becomes a retaining wall or a platform that yo
 
 ![A curved wall on the slope, with its top and foot lines, the live section and the line A to A′ where it is cut](docs/wall.jpg)
 
-**[See it move, and learn it in five short clips](https://zihaozhang.cc/tools/landform-brush/)**
+**[See it move, and learn it in seven short clips](https://zihaozhang.cc/tools/landform-brush/)**
 
 Free for students, teachers and firms, on paid projects too. By [Zihao Zhang](https://zihaozhang.cc), associate professor of landscape
 architecture at the City College of New York.
@@ -19,7 +19,7 @@ You need Rhino 8. The plugin is made and tested on Windows; for a Mac, read the 
 Type `PackageManager`, search for `landform`, choose **landform-brush** and click **Install**. Then restart Rhino.
 Updates and removal are in the same window.
 
-**Mac:** someone wished for a Mac version, so the Mac package is the Windows version with the Mac door unlocked, and nothing else changed.
+**Mac:** the Mac package is still version 0.6.0, without the slope tools below. Someone wished for a Mac version, so it is the Windows version with the Mac door unlocked, and nothing else changed.
 We have no Mac to test it on and, honestly, we are a little lazy, so there is no promise that it works. Save your file first. The keyboard
 shortcuts are Windows only: use the bar and the options on the command line, `Undo` and `Delete` among them. If you try it, tell us how it
 went in the [issues](https://github.com/zihaoooo/landform-brush/issues).
@@ -135,6 +135,7 @@ everything since the command started as one step.
 
 ## Good to know
 
+- What changed in each version is on the [releases page](https://github.com/zihaoooo/landform-brush/releases).
 - Version 0.7 is young. It has been tried in Rhino 8.38 for Windows on one computer. Save your file before a long session, and please report what goes wrong in the
   [issues](https://github.com/zihaoooo/landform-brush/issues).
 - Sizes, elevations and contours are in feet, in a document of any unit.
