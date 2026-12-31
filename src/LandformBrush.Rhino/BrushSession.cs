@@ -30,6 +30,7 @@ sealed class BrushSession : IDisposable
         Display = new GroundDisplay(ground, Lines, Scale, offset);
         LineTool = new LineTool(this, before);
         Before = (float[])ground.Z.Clone();
+        ShowSlopes();
     }
 
     public RhinoDoc Doc { get; }
@@ -44,6 +45,13 @@ sealed class BrushSession : IDisposable
     /// <summary>Whether the Line tool is in hand in place of a brush.</summary>
     public bool Lining { get => _lining; set { _lining = value; if (value) LineTool.Refresh(); } }
     static bool _lining;
+    /// <summary>Whether the ground is colored by how steep it is.</summary>
+    public bool SlopeColors { get => _slopeColors; set { _slopeColors = value; ShowSlopes(); } }
+    static bool _slopeColors;
+    /// <summary>The steepest slope loose soil is taken to hold, as rise over run.</summary>
+    public double LooseSoil { get => _looseSoil; set { _looseSoil = value; ShowSlopes(); } }
+    static double _looseSoil = Slopes.LooseSoil;
+    void ShowSlopes() => Display.SlopeLimit = _slopeColors ? _looseSoil : null;
     /// <summary>What the user has to know now, such as why a curve was refused. Shown under the bar until the next click.</summary>
     public string? Notice { get; private set; }
     public void Say(string text) { Notice = text; RhinoApp.WriteLine(text); }

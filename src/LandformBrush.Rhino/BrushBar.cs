@@ -6,7 +6,7 @@ using Ink = Eto.Drawing.Color;
 
 namespace LandformBrush.RhinoPlugin;
 
-enum BarAction { None, Panel, Raise, Level, Smooth, Line, Size, Strength, Feather, Curve, Straight, Corner, TopSmooth, TopSharp, LetGo, MakeLevel, Remove, Undo, Redo, Done, Gentler, Slope, Steeper, Detail, Existing }
+enum BarAction { None, Panel, Raise, Level, Smooth, Line, Size, Strength, Feather, Curve, Straight, Corner, TopSmooth, TopSharp, LetGo, MakeLevel, Remove, Undo, Redo, Done, Gentler, Slope, Steeper, Detail, Existing, SlopeColors }
 
 /// <summary>
 /// What the brush shows: the ring, the figure for scale, a label beside it, a section, and a bar at the top of the active view. With
@@ -19,7 +19,7 @@ sealed class BrushBar : IDisposable
 
     readonly BrushSession _s;
     readonly SectionView _section;
-    readonly Picture _bar = new(), _row = new(), _hint = new();
+    readonly Picture _bar = new(), _row = new(), _hint = new(), _legend = new();
     float _dpi = 1;
 
     public BrushBar(BrushSession session)
@@ -31,7 +31,7 @@ sealed class BrushBar : IDisposable
         _s.Display.OnTop = e => { if (_s.Lining) _s.LineTool.Draw(e); };
     }
 
-    public void Dispose() { _bar.Dispose(); _row.Dispose(); _hint.Dispose(); }
+    public void Dispose() { _bar.Dispose(); _row.Dispose(); _hint.Dispose(); _legend.Dispose(); }
 
     /// <summary>The view under the pointer. Only this one shows the bar.</summary>
     public Guid View { get; set; }
@@ -99,6 +99,7 @@ sealed class BrushBar : IDisposable
         RectangleF Box(float x, float y, float w, float h) => new(x * a.Unit, y * a.Unit, w * a.Unit, h * a.Unit);
         foreach (var i in a.Items) if (Box(a.X + i.X, Top + 4, i.Width, Height - 8) is var box && box.Contains(p)) return (i.Action, box);
         foreach (var i in a.Row) if (Box(a.RowX + i.X, RowTop, i.Width, RowHeight) is var box && box.Contains(p)) return (i.Action == BarAction.Slope ? BarAction.Panel : i.Action, box);
+        if (_legendBox.Contains(p)) return (BarAction.SlopeColors, _legendBox);
         if (Box(a.X, Top, a.Width, Height).Contains(p) || a.Row.Count > 0 && Box(a.RowX, RowTop, a.RowWidth, RowHeight).Contains(p) || _section.Box.Contains(p)) return (BarAction.Panel, default);
         return default;
     }
@@ -128,6 +129,7 @@ sealed class BrushBar : IDisposable
         var a = Arrange(e.Viewport.Size.Width);
         _section.Draw(e, a.Unit);
         DrawLabel(e);
+        DrawLegend(e, a.Unit);
         DrawBar(e, a);
         DrawHint(e, a);
     }
@@ -219,6 +221,37 @@ sealed class BrushBar : IDisposable
         });
     }
 
+    // The colors of the slopes, in the lower left corner. A click turns them on, and off again.
+    RectangleF _legendBox;
+    void DrawLegend(DrawEventArgs e, float unit)
+    {
+        var size = e.Viewport.Size; bool on = _s.SlopeColors, over = Hover == BarAction.SlopeColors;
+        var bands = Slopes.Bands(_s.LooseSoil);
+        const float row = 17, left = 14, under = 64;       // room below for Rhino's axes
+        float w = on ? 172 : 104, h = on ? 46 + row * (bands.Length + 1) : 30;
+        _legendBox = default;
+        if (size.Width / unit < 420 || size.Height / unit < 380) return;
+        _legendBox = new RectangleF(left * unit, size.Height - (under + h) * unit, w * unit, h * unit);
+        _legend.Draw(e.Display, $"{on}|{over}|{_s.LooseSoil}", _legendBox.X - Margin * unit, _legendBox.Y - Margin * unit, w + 2 * Margin, h + 2 * Margin + 4, unit, g =>
+        {
+            Paint.Sheet(g, w, h, over && !on ? Paint.Hover : null, 9);
+            float x = Margin + 11;
+            Paint.Text(g, "Slope colors", Paint.Type(12, true), Paint.Ink, on ? x : Margin + w / 2, Margin + 15, on ? 0 : 0.5f);
+            if (!on) return;
+            Paint.Text(g, "Hide", Paint.Type(11), over ? Paint.Ink : Paint.Muted, Margin + w - 11, Margin + 15, 1);
+            for (int k = bands.Length; k >= 0; k--)
+            {
+                bool steep = k == bands.Length; int down = bands.Length - k;
+                float y = Margin + 37 + row * down + (steep ? 0 : 13);
+                g.FillPath(Ink(Relief.BandColor(k, bands.Length)), Eto.Drawing.GraphicsPath.GetRoundRect(new(x, y - 6, 20, 12), 3));
+                double to = bands[Math.Min(k, bands.Length - 1)];
+                Paint.Text(g, steep ? $"over {Slopes.Say(to)}" : $"up to {Slopes.Say(to)}", Paint.Type(11.5f, steep), Paint.Ink, x + 28, y);
+                Paint.Text(g, $"{100 * to:0.#}%", Paint.Type(11), Paint.Muted, Margin + w - 11, y, 1);
+                if (steep) Paint.Text(g, "too steep for loose soil", Paint.Type(10.5f), Paint.Alarm, x + 28, y + 13);
+            }
+        });
+    }
+
     string? Tip(BarAction a) => a switch
     {
         BarAction.Raise => "Drag to pile up earth. Hold Shift to dig.   Key 1",
@@ -243,6 +276,7 @@ sealed class BrushBar : IDisposable
         BarAction.Gentler => "Start from a gentler slope.",
         BarAction.Steeper => "Start from a steeper slope.",
         BarAction.Detail => "How fine the ground is. Auto fits this computer.",
+        BarAction.SlopeColors => _s.SlopeColors ? "Click to hide the slope colors. LooseSoilPercent in the command line moves the limit.   Key 5" : "Color the ground by how steep it is.   Key 5",
         BarAction.Existing => "Brush a mesh, surfaces or contour curves from your document.",
         _ => null,
     };
@@ -316,7 +350,11 @@ sealed class BrushBar : IDisposable
         double gx = (_s.Ground.HeightAt(at.X + run, at.Y) - _s.Ground.HeightAt(at.X - run, at.Y)) / (2 * run), gy = (_s.Ground.HeightAt(at.X, at.Y + run) - _s.Ground.HeightAt(at.X, at.Y - run)) / (2 * run);
         double grade = Math.Sqrt(gx * gx + gy * gy), moved = z - _s.StartedAt;
         string text = _s.Target is { } level ? $"level at {level:0.0} ft" : $"{z:0.0} ft";
-        if (_s.Target == null) text += _s.Stroking && Math.Abs(moved) >= 0.05 ? $"   {(moved > 0 ? "+" : "–")}{Math.Abs(moved):0.0}" : grade < 0.005 ? "   flat" : $"   1:{1 / grade:0.#}";
+        if (_s.Target == null && _s.Stroking && Math.Abs(moved) >= 0.05) text += $"   {(moved > 0 ? "+" : "–")}{Math.Abs(moved):0.0}";
+        // A heap is level under the middle of the brush, so a stroke shows the steepest earth inside the ring.
+        if (_s.Stroking) grade = Slopes.Steepest(_s.Ground, at.X, at.Y, _s.Size / 2);
+        text += (_s.Stroking ? "   steepest " : "   ") + Slopes.Say(grade);
+        if (grade > _s.LooseSoil * Slopes.Slack && !_s.Ground.IsHard(at.X, at.Y)) text += ", too steep for loose soil";
         if (_s.Resized) text += $"   {Feet(_s.Size)} wide";
         DrawText(e, e.Viewport.WorldToClient(On(at.X, at.Y) + _s.Offset), text, BrushColor);
     }

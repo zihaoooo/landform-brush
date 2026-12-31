@@ -12,29 +12,68 @@ namespace LandformBrush.RhinoPlugin;
 /// </summary>
 static class Relief
 {
-    const int Tones = 256, Kinds = 64;
-    const float Steepest = 0.7f, Paved = 0.93f;     // where the steepest earth and the paving lie in the texture
+    // Across the texture lies the light. Up its lower half lies the slope of earth, up its upper half the slope of platforms.
+    const int Tones = 256, Kinds = 128, Fine = 2048;
+    const float Edge = 0.002f, Half = 0.494f;       // the two halves stay clear of each other
 
-    static readonly Lazy<DisplayMaterial> _earth = new(() => Ramp("relief", (s, v) =>
+    // The slope is spread so that gentle ones, where the bands lie close together, get the most room.
+    static float Place(float grade, bool paved) => (paved ? 0.5f : 0) + Edge + Half * MathF.Sqrt(grade / (1 + grade));
+    static (double Grade, bool Paved) SlopeAt(double v)
     {
-        if (v > 0.82) return Mix((104, 101, 96), (255, 253, 248), s);
-        double t = Math.Clamp(v / Steepest, 0, 1);
+        bool paved = v >= 0.5;
+        double q = Math.Clamp((v - (paved ? 0.5 : 0) - Edge) / Half, 0, 0.9999);
+        return (q * q / (1 - q * q), paved);
+    }
+
+    static readonly Lazy<DisplayMaterial> _earth = new(() => Ramp("relief", Tones, Kinds, (s, v) =>
+    {
+        var (grade, paved) = SlopeAt(v);
+        if (paved) return Mix((104, 101, 96), (255, 253, 248), s);
+        double t = (0.02 + 0.68 * Math.Clamp((grade - 0.08) / 0.6, 0, 1)) / 0.7;
         return Mix(Mix3((78, 72, 58), (84, 60, 44), t), Mix3((250, 244, 230), (238, 208, 174), t), s);
     }));
-    static readonly Lazy<DisplayMaterial> _stone = new(() => Ramp("wall", (s, _) => Mix((84, 82, 80), (246, 244, 238), s)));
+    static readonly Lazy<DisplayMaterial> _stone = new(() => Ramp("wall", Tones, 4, (s, _) => Mix((84, 82, 80), (246, 244, 238), s)));
 
     static (double R, double G, double B) Mix3((double R, double G, double B) a, (double R, double G, double B) b, double t) => (a.R + (b.R - a.R) * t, a.G + (b.G - a.G) * t, a.B + (b.B - a.B) * t);
     static Eto.Drawing.Color Mix((double, double, double) a, (double, double, double) b, double t) { var (r, g, l) = Mix3(a, b, t); return Eto.Drawing.Color.FromArgb((int)r, (int)g, (int)l); }
 
-    static DisplayMaterial Ramp(string name, Func<double, double, Eto.Drawing.Color> tone)
+    static DisplayMaterial Ramp(string name, int wide, int high, Func<double, double, Eto.Drawing.Color> tone)
     {
-        using var ramp = new Eto.Drawing.Bitmap(Tones, Kinds, Eto.Drawing.PixelFormat.Format32bppRgba);
-        for (int y = 0; y < Kinds; y++) for (int x = 0; x < Tones; x++) ramp.SetPixel(x, y, tone(x / (Tones - 1.0), 1 - y / (Kinds - 1.0)));
+        using var ramp = new Eto.Drawing.Bitmap(wide, high, Eto.Drawing.PixelFormat.Format32bppRgba);
+        for (int y = 0; y < high; y++) for (int x = 0; x < wide; x++) ramp.SetPixel(x, y, tone(x / (wide - 1.0), 1 - (y + 0.5) / high));
         string file = Path.Combine(Path.GetTempPath(), $"landform-brush-{name}-{Environment.ProcessId}.png");
         ramp.Save(file, Eto.Drawing.ImageFormat.Png);
+        _files.Add(file);
         var m = new DisplayMaterial(Color.White) { IsTwoSided = true };
         m.SetBitmapTexture(file, true);
         return m;
+    }
+
+    // Rhino reads the textures from files, which go when it closes.
+    static readonly List<string> _files = new();
+    public static void Clean() { foreach (string f in _files) try { File.Delete(f); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
+
+    /// <summary>The colors of the bands of <see cref="Slopes.Bands"/>, gentlest first, then the one for ground too steep for loose soil.</summary>
+    static readonly (double R, double G, double B)[] Bands = { (222, 233, 214), (184, 212, 186), (244, 234, 184), (238, 208, 138), (222, 164, 94), (190, 118, 66) };
+    static readonly (double R, double G, double B) TooSteep = (196, 30, 44);
+    /// <summary>The color of a band, the same in the legend and on the ground. The band just under the limit is always the darkest.</summary>
+    public static Color BandColor(int band, int count)
+    {
+        var (r, g, b) = band >= count ? TooSteep : band == count - 1 ? Bands[^1] : Bands[band];
+        return Color.FromArgb((int)r, (int)g, (int)b);
+    }
+
+    static readonly Dictionary<double, DisplayMaterial> _slopes = new();
+    /// <summary>The ground colored by its slope, with a limit for loose soil as rise over run.</summary>
+    public static DisplayMaterial SlopeColors(double looseSoil)
+    {
+        if (_slopes.TryGetValue(looseSoil, out var made)) return made;
+        var bands = Slopes.Bands(looseSoil);
+        return _slopes[looseSoil] = Ramp(FormattableString.Invariant($"slope-{1000 * looseSoil:0}"), 32, Fine, (s, v) =>
+        {
+            var c = BandColor(Slopes.Band(SlopeAt(v).Grade, bands), bands.Length);
+            return Mix((c.R * 0.45, c.G * 0.45, c.B * 0.45), (c.R, c.G, c.B), Math.Min(1, 1.15 * s));
+        });
     }
 
     public static DisplayMaterial Earth => _earth.Value;
@@ -49,7 +88,6 @@ static class Relief
     /// <param name="paved">Whether it is on a platform.</param>
     public static Point2f Tone(Vec3 normal, float hidden = 0, bool paved = false)
     {
-        float grade = MathF.Sqrt(Math.Max(0, 1 - normal.Z * normal.Z)) / Math.Max(0.05f, normal.Z);
-        return new(At(Tile.Shade(normal) * (1 - 0.62f * hidden)), paved ? Paved : 0.02f + (Steepest - 0.02f) * Math.Clamp((grade - 0.08f) / 0.6f, 0, 1));
+        return new(At(Tile.Shade(normal) * (1 - 0.62f * hidden)), Place(Slopes.Of(normal), paved));
     }
 }

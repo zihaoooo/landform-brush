@@ -104,6 +104,10 @@ Tried in Rhino 8.38 for Windows with real mouse and keyboard input:
   between and past the arms still overlaps. At worst it was 44 sq ft, with a lean of 18 ft across a gap of 24.
 - Version 0.6, by the same script: the point over a corner raised in Perspective, made smooth and sharp, with undo; a corner of the foot pulled in the
   Top view on a flat and on a raised wall; contours across upright and leaning walls, on screen, in the document and after reopening.
+- Version 0.7, driven by scripts in Rhino: slope colors on natural ground, heaps, a clean edge and a platform, in the Perspective view and from
+  above; a stroke with its steepest slope; another limit for loose soil; an exact slope for a platform, with undo; and `SlopeColors`, `LooseSoilPercent`,
+  `Slope` and `Elevation` typed in the command line, with the mesh in the document at 8.333%. The search for the steepest earth takes 0.4 ms under a 160 ft brush.
+  Key 5 and a click on the legend with a real mouse have not been tried.
 - Gentler and flat slopes, every Detail level before the first stroke, and a change of Detail after one.
 - An existing mesh, a trimmed surface with a curved outline, 2 ft contour curves, and a mesh at survey coordinates near
   900,000 ft, each brushed, and all but the plain mesh saved, reopened and brushed on. Rhino's undo brings the original back.

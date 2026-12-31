@@ -40,7 +40,7 @@ sealed class BrushKeys : IDisposable
                 0xDD when !ctrl && !alt => () => stepSize(1),       // ]
                 0xBD when !ctrl && !alt => () => stepStrength(-1),  // -
                 0xBB when !ctrl && !alt => () => stepStrength(1),   // =
-                >= '1' and <= '4' when !ctrl && !alt && !shift && AtOurPrompt => () => pick((int)key - '1'),
+                >= '1' and <= '5' when !ctrl && !alt && !shift && AtOurPrompt => () => pick((int)key - '1'),
                 'Z' when ctrl && !alt => shift ? redo : undo,
                 'Y' when ctrl && !alt => redo,
                 _ => null,

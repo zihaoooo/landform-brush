@@ -88,6 +88,9 @@ sealed class LineTool
     /// <summary>Whether an exact elevation can be typed for what is selected.</summary>
     public double? Elevation => Selected is not { } l ? null : l.Closed ? l.Level : _point >= 0 && _point < l.Points.Count ? l.Points[_point].Height ?? _s.Lines.Top(l, l.Points[_point].S).Z : null;
 
+    /// <summary>The slope of the selected platform, as rise over run, or null when none is selected.</summary>
+    public double? Slope => Selected is { Closed: true } l ? l.Slope : null;
+
     Point3d World((double X, double Y, double Z) p) => new Point3d(p.X, p.Y, p.Z) * _s.Scale + _s.Offset;
     Point3d OnGround(double x, double y) { var (px, py) = _s.Ground.Place(x, y); return World((px, py, _s.Ground.HeightAt(x, y) + 0.05)); }
 
@@ -743,6 +746,18 @@ sealed class LineTool
         Refresh();
     }
 
+    /// <summary>Gives the selected platform an exact slope, as rise over run. A level one rises along its length, towards the higher ground.</summary>
+    public void SetSlope(double slope)
+    {
+        if (Dragging || Selected is not { Closed: true } l) return;
+        var before = _s.Lines.All; var g = _s.Ground;
+        var (a, b) = (l.Plan.Ends()[0], l.Plan.Ends()[1]);
+        if (g.HeightAt(a.X, a.Y, g.H) < g.HeightAt(b.X, b.Y, g.H)) (a, b) = (b, a);
+        _s.Show(Replace(l.Sloped(slope, (a.X - b.X, a.Y - b.Y))));
+        _s.Record(before);
+        Refresh();
+    }
+
     // ---- drawing ----
 
     public string Hint => _pull is { Foot: < 0 } ? "Let go to round the corners. Esc leaves them as they were."
@@ -754,7 +769,7 @@ sealed class LineTool
             : (k.Points.Count > 2 ? "Click on. Enter ends it as a wall, the first point closes it into a platform." : "Click on, or press Enter to end it as a wall.") + "   Ctrl Z takes back a point. Esc drops the " + (_straight ? "line." : "curve.")
         : _add is { } add ? add.Foot ? "Click to add a point to the foot, to bend the wall there." : "Click to add a point to the top."
         : Selected is { } l
-        ? l.Closed ? "Drag the middle to lift, an end to tilt.   Click another line to switch, or empty ground to let go."
+        ? l.Closed ? "Drag the middle to lift, an end to tilt.   Slope and Elevation in the command line take exact numbers.   Click another line to switch, or empty ground to let go."
             : (_above ? "Orange top: drag a point back to lean, or lift it in Perspective." : "Orange top: drag a point up, down or back.") + "   Teal foot: drag a point to move the wall.   Click either line to add a point.   Click empty ground to let go."
         : _hover != null && _curves.Any(c => c.Id == _hover) ? "Click to use this curve: open for a wall, closed for a platform."
         : _straight ? "Click the corners on the ground. Close the line for a platform." + (AnyCurves ? "   Or click a blue curve to use it." : "")
@@ -776,7 +791,7 @@ sealed class LineTool
             }
             if (l.Closed)
             {
-                double grade = 100 * Math.Sqrt(l.RiseX * l.RiseX + l.RiseY * l.RiseY);
+                double grade = 100 * l.Slope;
                 return ($"Platform at {l.Level:0.0} ft", $"{l.Plan.Area:#,0} sq ft, {(grade < 0.05 ? "level" : l.Corners != null ? $"{grade:0.0}%" : $"slope {grade:0.0}%")}");
             }
             double high = Enumerable.Range(0, 41).Max(k => _s.Lines.Top(l, l.Plan.Length * k / 40).Z - _s.Lines.Foot(l, l.Plan.Length * k / 40).Z);
@@ -886,9 +901,9 @@ sealed class LineTool
             int k = _drag?.Point ?? (_hoverPoint >= 0 ? _hoverPoint : _point);
             if (l.Closed)
             {
-                double grade = 100 * Math.Sqrt(l.RiseX * l.RiseX + l.RiseY * l.RiseY);
+                double grade = 100 * l.Slope;
                 var at = Points(l)[Math.Max(0, k)];
-                string slope = grade < 0.05 ? "level" : $"slope {grade:0.0}%";
+                string slope = grade < 0.05 ? "level" : $"slope {grade:0.0}%, {Slopes.Say(l.Slope)}";
                 return (at, $"{(at.Z - _s.Offset.Z) / _s.Scale:0.0} ft   {slope}", Pin);
             }
             if (k < 0 || k >= l.Points.Count) return null;

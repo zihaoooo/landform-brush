@@ -63,6 +63,17 @@ public sealed record LandLine(string Id, Plan Plan)
     public double PlaneAt(double x, double y) { var c = Middle; return Level + RiseX * (x - c.X) + RiseY * (y - c.Y); }
     public (double X, double Y) Middle { get; } = Plan.Centroid;
 
+    /// <summary>The slope of the platform, as rise over run.</summary>
+    public double Slope => Math.Sqrt(RiseX * RiseX + RiseY * RiseY);
+
+    /// <summary>The platform at an exact slope, turned about its middle. It goes on rising the way it does, and a level one rises the way given.</summary>
+    public LandLine Sloped(double slope, (double X, double Y) uphill)
+    {
+        var (x, y) = Slope < 0.0005 ? uphill : (RiseX, RiseY);
+        double size = Math.Sqrt(x * x + y * y);
+        return size == 0 ? this : this with { RiseX = slope * x / size, RiseY = slope * y / size };
+    }
+
     /// <summary>The platform with one end raised, turning about the opposite end.</summary>
     public LandLine Tilt((double X, double Y) end, (double X, double Y) opposite, double by)
     {

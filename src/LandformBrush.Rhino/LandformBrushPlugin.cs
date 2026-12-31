@@ -31,6 +31,8 @@ public sealed class LandformBrushPlugin : PlugIn
         return LoadReturnCode.Success;
     }
 
+    protected override void OnShutdown() { Relief.Clean(); base.OnShutdown(); }
+
     /// <summary>The ground to brush: selected landform, the ground already in the document, or a new slope.</summary>
     internal BrushSession? Open(RhinoDoc doc)
     {

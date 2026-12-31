@@ -38,6 +38,19 @@ Steeper earth is warmer in color, paving is pale gray, and hollows are shaded. T
 across the selected wall, at true scale: the dashed line is the ground before the stroke, orange is fill and blue is cut.
 The line on the ground from **A** to **A′** shows in every view where it is cut, and the pointers show which way it looks.
 
+## How steep is it?
+
+Click **Slope colors** in the lower left corner, or press 5, and the ground shows its slope in bands: up to 1:20, 1:12, 1:4, 1:3, 1:2 and 1:1.5. Red is
+steeper than loose soil holds. The brush never stops you: red earth asks for planting, compaction, reinforcement or a wall. While you drag,
+the label beside the brush gives the steepest earth inside the ring, and says when it is too steep for loose soil.
+
+The limit starts at 1:1.5, about 34°, which [OSHA](https://www.osha.gov/laws-regs/regulations/standardnumber/1926/1926SubpartPAppB) allows for temporary
+excavations up to 20 ft deep in its weakest class of soil. It is a rule of thumb for design. Real soil depends on its grain, moisture and compaction, so set your own
+with `LooseSoilPercent` in the command line while the colors are on, and leave the safety of a real slope to an engineer.
+
+**For a ramp at an exact slope**, draw a platform, click it, and type `Slope=8.33` in the command line for 1:12. It turns about its middle and keeps the
+direction it is tilted in; a level one rises along its length, towards the higher ground.
+
 ## Walls and platforms
 
 1. Click **Line**, then click on the ground, in any view. Every click sets a control point, as in Rhino's `Curve` command, and the curve lies
@@ -73,6 +86,7 @@ the wall itself: click it, and its two lines appear, the orange top and the teal
 | Lift or tilt a platform in the Top view | Drag its points up the screen. **Level it** in the bar takes the tilt away |
 | Take a line out of the ground | Select it and click **Remove** in the bar. The ground under it comes back, and a curve that was in the document stays there |
 | Type an exact elevation | Click a platform or a point, then **Elevation** in the command line |
+| Type an exact slope | Click a platform, then **Slope** in the command line, in percent |
 | Redraw a line | Finish, edit the curve in Rhino, and run `LandformBrush` again |
 
 Limits: lines may not touch or cross each other or themselves. A curve or a drag that cannot be used turns red, and a red
@@ -103,6 +117,7 @@ is hidden when you finish, never changed; Rhino's `Show` brings it back.
 | Change the strength, 1 to 10 | `-` and `=`, or drag **Strength** in the bar. It sets how fast earth rises, and how quickly Level reaches its elevation: at 10 at once, lower more gently |
 | Change the feather, 0 to 100 | Shift+`[` and Shift+`]`, or drag **Feather** in the bar. At 0 the brush ends in a clean edge, at 100 it fades out slowly. Raise, Level and Smooth each keep their own. The thin inner ring marks the part that works at full strength |
 | Make the ground lighter or finer | **Detail**: Auto, Fine, Medium or Light, in the bar before the first stroke and in the command line at any time. Changing it after a stroke keeps the ground and clears the undo steps |
+| Color the ground by its slope | **Slope colors** in the lower left corner, or press 5 |
 | Undo or redo a stroke | Ctrl+Z, Ctrl+Y, or the bar. While a curve is being drawn, Ctrl+Z takes back its last point |
 | Move the view | Rhino's own mouse controls: right-drag to orbit, wheel to zoom. A right-click without a drag should act as Enter and finish; run the command again to go on |
 | Call off a drag or a curve being drawn, or let go of a line | Esc |
@@ -118,7 +133,7 @@ everything since the command started as one step.
 
 ## Good to know
 
-- Version 0.6 is young. It has been tried in Rhino 8.38 for Windows on one computer. Save your file before a long session, and please report what goes wrong in the
+- Version 0.7 is young. It has been tried in Rhino 8.38 for Windows on one computer. Save your file before a long session, and please report what goes wrong in the
   [issues](https://github.com/zihaoooo/landform-brush/issues).
 - Sizes, elevations and contours are in feet, in a document of any unit.
 - A landform saved at the finest detail makes a file of about 28 MB.

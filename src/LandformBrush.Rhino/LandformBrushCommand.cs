@@ -80,7 +80,7 @@ public sealed class LandformBrushCommand : Command
             by => { s.Feather += 5 * by; Redraw(); },
             () => { if (!s.Lining || !s.LineTool.Drawing && s.LineTool.Selected == null) return false; if (s.LineTool.StepBack()) { doc.Views.Redraw(); return true; } s.LineTool.Delete(); doc.Views.Redraw(); return true; },
             () => { if (!s.Lining || !s.LineTool.Escape()) return false; doc.Views.Redraw(); return true; },
-            k => { if (s.Stroking || s.LineTool.Dragging) return; s.Quiet(); if (k == 3) s.Lining = true; else s.Picked = new[] { BrushTool.Raise, BrushTool.Level, BrushTool.Smooth }[k]; doc.Views.Redraw(); },
+            k => { if (k == 4) { s.SlopeColors = !s.SlopeColors; doc.Views.Redraw(); return; } if (s.Stroking || s.LineTool.Dragging) return; s.Quiet(); if (k == 3) s.Lining = true; else s.Picked = new[] { BrushTool.Raise, BrushTool.Level, BrushTool.Smooth }[k]; doc.Views.Redraw(); },
             () => { s.Undo(); doc.Views.Redraw(); }, () => { s.Redo(); doc.Views.Redraw(); });
 
         using var twice = new DoubleClick(s) { Enabled = true };
@@ -103,12 +103,14 @@ public sealed class LandformBrushCommand : Command
                 keys.Fresh();
                 get.SetCommandPrompt(BrushKeys.Prompt + (s.LineTool.Drawing ? " click the points of the curve. Press Enter to end it" : s.Lining ? " draw and shape lines. Press Enter when done" : " brush the ground. Press Enter when done"));
                 int raise = get.AddOption("Raise"), level = get.AddOption("Level"), smooth = get.AddOption("Smooth"), line = get.AddOption("Line");
-                int delete = -1, elevationOption = -1;
+                int delete = -1, elevationOption = -1, tiltOption = -1;
                 var elevation = new OptionDouble(s.LineTool.Elevation ?? 0);
+                var tilt = new OptionDouble(100 * (s.LineTool.Slope ?? 0), 0, 100);
                 if (s.Lining && s.LineTool.Selected != null)
                 {
                     delete = get.AddOption("Delete");
                     if (s.LineTool.Elevation != null) elevationOption = get.AddOptionDouble("Elevation", ref elevation, "Elevation in feet");
+                    if (s.LineTool.Slope != null) tiltOption = get.AddOptionDouble("Slope", ref tilt, "Slope of the platform in percent, 8.33 for 1:12");
                 }
                 int straightOption = -1, radiusOption = -1;
                 var radius = new OptionDouble(s.LineTool.Radius ?? 0, 0, 1000); var straight = new OptionToggle(s.LineTool.Straight, "Curve", "Straight");
@@ -132,6 +134,9 @@ public sealed class LandformBrushCommand : Command
                     widthOption = get.AddOptionDouble("Width", ref width, "Width of the slope in feet");
                     existing = get.AddOption("ExistingLandform");
                 }
+                var colors = new OptionToggle(s.SlopeColors, "Off", "On"); var loose = new OptionDouble(100 * s.LooseSoil, 10, 200);
+                int colorsOption = get.AddOptionToggle("SlopeColors", ref colors);
+                int looseOption = s.SlopeColors ? get.AddOptionDouble("LooseSoilPercent", ref loose, "Steepest slope that loose soil holds, in percent") : -1;
                 int detail = get.AddOptionList("Detail", Enum.GetNames<Detail>(), (int)Site.Detail);
                 int undo = get.AddOption("Undo"), redo = get.AddOption("Redo");
                 var result = get.Get(true);
@@ -159,6 +164,9 @@ public sealed class LandformBrushCommand : Command
                     else if (o == line) s.Lining = true;
                     else if (o == delete) s.LineTool.Delete();
                     else if (o == elevationOption) s.LineTool.SetElevation(elevation.CurrentValue);
+                    else if (o == tiltOption) s.LineTool.SetSlope(tilt.CurrentValue / 100);
+                    else if (o == colorsOption) s.SlopeColors = colors.CurrentValue;
+                    else if (o == looseOption) s.LooseSoil = loose.CurrentValue / 100;
                     else if (o == straightOption) s.LineTool.Straight = straight.CurrentValue;
                     else if (o == radiusOption) s.LineTool.SetRadius(radius.CurrentValue);
                     else if (o == sizeOption) s.Size = size.CurrentValue;
@@ -237,6 +245,7 @@ public sealed class LandformBrushCommand : Command
                     _s.Point(e.Viewport, new(e.Viewport.Size.Width / 2, e.Viewport.Size.Height * 11 / 20));       // the ring shows the setting
                     _bar.Slide(Bar, _box, e.WindowPoint.X);
                     break;
+                case BarAction.SlopeColors: _s.SlopeColors = !_s.SlopeColors; break;
                 case BarAction.Curve: _s.LineTool.Straight = false; break;
                 case BarAction.Straight: _s.LineTool.Straight = true; break;
                 case BarAction.TopSmooth: _s.LineTool.SetSharp(false); break;

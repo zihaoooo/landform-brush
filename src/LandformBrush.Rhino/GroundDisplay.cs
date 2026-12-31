@@ -52,6 +52,8 @@ sealed class GroundDisplay : DisplayConduit
 
     /// <summary>Objects standing in for this ground in the document, hidden while it is live.</summary>
     public HashSet<Guid> Stored { get; } = new();
+    /// <summary>The limit of loose soil, as rise over run, while the ground is colored by its slope. Null for its natural colors.</summary>
+    public double? SlopeLimit { get; set; }
     /// <summary>Extra drawing on the ground, such as the brush ring.</summary>
     public Action<DrawEventArgs>? OnGround { get; set; }
     /// <summary>Extra drawing over the ground in document coordinates.</summary>
@@ -242,7 +244,8 @@ sealed class GroundDisplay : DisplayConduit
         Frames++;
         var clock = System.Diagnostics.Stopwatch.StartNew();
         e.Display.PushModelTransform(_place);
-        foreach (var m in _meshes) if (m.Faces.Count > 0) e.Display.DrawMeshShaded(m, Relief.Earth);
+        var earth = SlopeLimit is { } limit ? Relief.SlopeColors(limit) : Relief.Earth;
+        foreach (var m in _meshes) if (m.Faces.Count > 0) e.Display.DrawMeshShaded(m, earth);
         float unit = Math.Max(1, e.Display.DpiScale);
         double a = clock.Elapsed.TotalMilliseconds;
         e.Display.ZBiasMode = ZBiasMode.TowardsCamera;
