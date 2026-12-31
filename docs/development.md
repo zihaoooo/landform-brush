@@ -74,9 +74,9 @@ of a few repeats unless marked as a first time; expect them to vary by a third f
 | What | 0.7.1 | 0.7.2 |
 |---|---|---|
 | Slope colors shown for the first time: painting their texture | 6,400 | 8 |
-| Loose soil limit changed, until it is on screen | 6,500 | 45 |
+| Loose soil limit changed, until it is on screen | 6,500 | 25 to 50 |
 | Natural colors, painted the first time a ground is drawn | 2,600 | 23 |
-| New ground, computed | 330 | 75 (first one 160 to 185) |
+| New ground, computed: the first one, and later ones | 360 to 415, 330 | 160 to 185, 75 |
 | Stored ground read again | 210 | 65 |
 | Point of a wall dragged: work, and until it is on screen | 37, 90 | 11, 33 |
 | Top of a wall leaned: the same | 26, 68 | 12, 33 |
@@ -84,7 +84,7 @@ of a few repeats unless marked as a first time; expect them to vary by a third f
 | A curve fixed as a wall, until it is on screen | 230 | 165 to 200 |
 | Ground stored again | 290 | 205 to 245 |
 
-A single platform tilted or lifted, and strokes that move earth under a brush of 80 ft and more, take as long as before. Most of such a frame
+A single platform tilted or lifted, and strokes that move earth under a brush of 80 ft and more, take about as long as before on screen. Most of such a frame
 is Rhino sending changed tiles to the graphics card, about 0.6 ms for each tile of 128 × 128 cells in every mesh format tried, so only
 fewer tiles would help. Tiles that a stroke touches without changing them are no longer sent. For the first seconds after the plugin loads,
 the work takes two to five times as long, until .NET has compiled it at full speed.
